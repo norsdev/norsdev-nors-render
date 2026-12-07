@@ -8,7 +8,7 @@ on:
     - cron: "*/10 * * * *" # pick up queued videos from NORS
   workflow_dispatch:
     inputs:
-      code: { description: "Content code (CNT-0001) or SAMPLE", required: true }
+      code: { description: "Content code (CNT-0001), SAMPLE, or empty = next queued", required: false, default: "" }
 
 concurrency:
   group: render2d-${{ inputs.code || github.run_id }}
