@@ -79,11 +79,21 @@ def getj(url, headers=None):
         return json.loads(r.read())
 
 
+STOP = {"yang", "dengan", "dari", "untuk", "dalam", "pada", "atau", "this", "that", "with", "from", "photo", "foto", "gambar", "close", "view"}
+def rel(query, text):
+    """Stock search returns loose matches (a rocket for "komodo"): keep a photo only if its own
+    description names at least one word of the query."""
+    words = [w for w in re.findall(r"[a-z]+", (query or "").lower()) if len(w) > 3 and w not in STOP]
+    t = (text or "").lower()
+    return not words or any(w in t for w in words)
+
+
 def pexels(query):
     key = os.environ.get("PEXELS_API_KEY")
     if not key: return None, None
     d = getj("https://api.pexels.com/v1/search?" + urllib.parse.urlencode({"query": query, "per_page": 5, "orientation": "portrait"}), {"Authorization": key})
     for ph in d.get("photos", []):
+        if not rel(query, ph.get("alt", "")): continue
         return ph["src"]["large2x"], f"Foto: {ph.get('photographer', 'Pexels')[:40]} · Pexels"
     return None, None
 
@@ -93,6 +103,7 @@ def pixabay(query):
     if not key: return None, None
     d = getj("https://pixabay.com/api/?" + urllib.parse.urlencode({"key": key, "q": query[:100], "image_type": "photo", "per_page": 5, "safesearch": "true"}))
     for h in d.get("hits", []):
+        if not rel(query, h.get("tags", "")): continue
         return h.get("largeImageURL") or h["webformatURL"], f"Foto: {h.get('user', 'Pixabay')[:40]} · Pixabay"
     return None, None
 
@@ -101,7 +112,7 @@ OV_THUMB = {}
 def openverse(query):
     d = getj("https://api.openverse.org/v1/images/?" + urllib.parse.urlencode({"q": query, "license_type": "commercial", "page_size": 8, "mature": "false"}))
     for r in d.get("results", []):
-        if (r.get("width") or 0) >= 900 and r.get("url"):
+        if (r.get("width") or 0) >= 900 and r.get("url") and rel(query, " ".join([r.get("title") or ""] + [t.get("name", "") for t in (r.get("tags") or [])])):
             lic = f"CC {r.get('license', '').upper()} {r.get('license_version') or ''}".strip().replace("CC CC0", "CC0").replace("CC PDM", "Public domain")
             OV_THUMB[r["url"]] = r.get("thumbnail")
             return r["url"], f"Foto: {(r.get('creator') or r.get('source') or 'Openverse')[:40]} · {lic} · {r.get('source', 'Openverse')}"
@@ -113,6 +124,7 @@ def unsplash(query):
     if not key: return None, None
     d = getj("https://api.unsplash.com/search/photos?" + urllib.parse.urlencode({"query": query, "per_page": 5, "orientation": "portrait"}), {"Authorization": "Client-ID " + key})
     for r in d.get("results", []):
+        if not rel(query, " ".join(filter(None, [r.get("alt_description"), r.get("description")]))): continue
         return r["urls"]["regular"], f"Foto: {r['user']['name'][:40]} · Unsplash"
     return None, None
 

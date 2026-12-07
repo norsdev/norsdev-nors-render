@@ -18,7 +18,9 @@ def getj(url):
 def subject():
     if len(sys.argv) > 2: return sys.argv[2]
     q = spec.get("brollQuery") or spec.get("posterSubject") or ""
-    words = [w for w in re.findall(r"[A-Za-z0-9]+", q) if len(w) > 3 and w[0].isupper()]
+    # question/filler words are not a subject ("Kenapa Pohon Beringin..." -> "Pohon Beringin", not "Kenapa")
+    stop = {"kenapa", "mengapa", "bagaimana", "apa", "apakah", "siapa", "satu", "ternyata", "fakta", "inilah", "begini", "rahasia", "baru", "bisa", "cara", "ini", "itu", "yang", "dari", "dengan", "lebih", "tidak", "tak", "punya", "jadi", "the", "why", "how", "what"}
+    words = [w for w in re.findall(r"[A-Za-z0-9]+", q) if len(w) > 3 and w[0].isupper() and w.lower() not in stop]
     return (words[0] if words else q.split(" ")[0])
 
 
@@ -40,6 +42,9 @@ def search(q):
         t = (d.get("title") or "").lower()
         return (("aerial" in t or "drone" in t or "4k" in t) * 3 + ("treasures" in t or "documentary" in t or "travel" in t) * 2
                 - (re.match(r"^(metrotv|tvrin|beritartm|kompastv)", d["identifier"].lower()) is not None) * 5)
+    # the footage must be about the subject: its title has to name it
+    key = [w.lower() for w in re.findall(r"[A-Za-z]+", q) if len(w) > 3]
+    docs = [d for d in docs if any(k in (d.get("title") or "").lower() for k in key)]
     return sorted(docs, key=score, reverse=True)
 
 
