@@ -1,0 +1,28 @@
+# Owner's trial: free AI models (NVIDIA NIM / OpenRouter / Groq) write the storyboard
+# for an existing piece; NORS makes a "[Uji AI gratis]" copy, which is then rendered.
+name: Free AI trial
+on:
+  workflow_dispatch:
+    inputs:
+      code: { description: "Content code to copy (CNT-0001)", required: true }
+permissions:
+  actions: write
+  id-token: write
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Free storyboard, then render
+        env:
+          CODE: ${{ inputs.code }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$CODE" =~ ^CNT-[0-9]{4,}$ ]] || { echo "bad code"; exit 1; }
+          ID=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=nors-command-center" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
+          OUT=$(curl -sS --max-time 320 -X POST -H "Authorization: Bearer $ID" -H "content-type: application/json" -d "{\"code\":\"$CODE\"}" https://nors-command-center.vercel.app/api/agent/free-trial)
+          NEW=$(printf '%s' "$OUT" | python3 -c 'import json,sys,re; d=json.load(sys.stdin); c=d.get("code") or ""; print(c if re.fullmatch(r"CNT-[0-9]{4,}",c) else "")') || NEW=""
+          printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("engine:", d.get("engine"), "steps:", d.get("steps"), "error:", (d.get("error") or "")[:200])' || true
+          [ -n "$NEW" ] || exit 1
+          echo "trial copy: $NEW"
+          gh workflow run render-2d.yml -R "$GITHUB_REPOSITORY" -f code="$NEW"
