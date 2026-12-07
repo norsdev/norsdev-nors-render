@@ -1,0 +1,8 @@
+{"title":"Kenapa belajar semalam suntuk bikin lupa?","voice":"Puck","style":"santai","scene":{
+"characters":[{"id":"raka","name":"Raka","hair":"short","shirt":"#4f7a5a","tag":"#8fe3b0"},{"id":"dina","name":"Dina","hair":"long","shirt":"#e0a73a","tag":"#ffd166"}],
+"steps":[
+{"say":"Dua mahasiswa belajar untuk UAS besok.","panels":[{"scene":"bedroom_night","chars":[{"id":"raka","pose":"sit_desk","face":"tired"}],"props":["laptop","coffee","lamp"]},{"scene":"bedroom_day","chars":[{"id":"dina","pose":"sit_desk","face":"happy"}],"props":["books","laptop","plant"]}]},
+{"say":"Raka begadang sampai jam tiga pagi.","scene":"bedroom_night","chars":[{"id":"raka","pose":"sleep","face":"tired"}],"props":["clock"]},
+{"say":"Soal kedua terasa familiar, tapi jawabannya hilang.","scene":"classroom","chars":[{"id":"raka","pose":"sit_desk","face":"shock"}],"card":{"title":"LEMBAR SOAL UAS","subtitle":"Pengantar Ekonomi","items":["Apa itu biaya peluang?","Bunyi hukum permintaan","Gambarkan kurva penawaran"],"check":[0],"cross":[1]}},
+{"say":"Ternyata otak menyimpan ingatan saat kita tidur.","scene":"plain","chars":[{"id":"dina","pose":"point","face":"smirk","x":0.3}],"props":["brain"],"big":{"text":"TIDUR = SIMPAN","sub":"memori dipindah ke jangka panjang"}}
+]}}

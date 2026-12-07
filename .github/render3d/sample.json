@@ -1,0 +1,6 @@
+{"title":"Contoh: Bumi vs Matahari","voice":"Puck","style":"semangat","scene":{"background":"#05060a",
+"parts":[{"id":"sun","label":"Matahari","shape":"sphere","size":[3,3,3],"pos":[0,0,1.6],"color":"#ffb02e","material":"glow"},
+{"id":"earth","label":"Bumi","shape":"sphere","size":[0.35,0.35,0.35],"pos":[3.2,0,1.6],"color":"#2e7dff","material":"plastic"},
+{"id":"ring","shape":"torus","size":[8,8,0.3],"pos":[0,0,1.6],"color":"#556070","material":"metal"}],
+"steps":[{"say":"Kalau Matahari itu bola basket, Bumi cuma sebesar biji merica.","focus":["sun","earth"],"labels":["sun","earth"]},
+{"say":"Dan satu juta Bumi bisa masuk ke dalamnya!","focus":["earth"],"highlight":["earth"],"labels":["earth"]}]}}

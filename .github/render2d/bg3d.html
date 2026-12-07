@@ -1,0 +1,319 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+</head>
+<body>
+<script type="module">
+// NORS 3D backdrops: real 3D rooms (CC0 Poly Haven furniture) rendered once
+// per preset, used behind the UI cards. window.renderPreset(name) -> done.
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+
+const W = 1080, H = 1920;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H); renderer.setPixelRatio(1);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+const loader = new GLTFLoader();
+const cache = {};
+const load = (n) => cache[n] ??= loader.loadAsync(`/public/office/club/${n}.glb`).then((g) => g.scene);
+
+async function place(scene, name, pos, rotY = 0, scale = 1) {
+  const m = (await load(name)).clone(true);
+  m.userData.kind = name;
+  m.position.set(...pos); m.rotation.y = rotY; m.scale.setScalar(scale);
+  m.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  scene.add(m);
+}
+
+// ───────── people (Microsoft Rocketbox, MIT) ─────────
+const PP = "/public/office/people";
+const AV = { m1: "Business_Male_01", m2: "Business_Male_02", m3: "Business_Male_04", f1: "Business_Female_01", f2: "Business_Female_02", f3: "Business_Female_03" };
+let MAN = null; const texL = new THREE.TextureLoader(); const texC = new Map();
+async function tex(file, color) {
+  if (!texC.has(file)) texC.set(file, texL.loadAsync(`${PP}/tex/${file}`).then((t) => { t.flipY = true; t.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = 4; return t; }));
+  return texC.get(file);
+}
+async function human(who, act, pos, rotY, lift = 0) {
+  MAN ??= await fetch(`${PP}/manifest.json`).then((r) => r.json());
+  const avatar = AV[who] || AV.m1, g = who.startsWith("f") ? "f" : "m";
+  const [body, anims] = await Promise.all([load2(`${PP}/${avatar}.glb`), load2(`${PP}/anims_${g}.glb`)]);
+  const r = cloneSkinned(body.scene);
+  r.updateMatrixWorld(true);
+  const size = new THREE.Box3().setFromObject(r, true).getSize(new THREE.Vector3());
+  r.scale.setScalar(1.72 / (size.y > 10 ? size.y : 180));
+  const mats = MAN[avatar] ?? {};
+  const jobs = [];
+  r.traverse((o) => {
+    if (!o.isMesh) return;
+    o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+    const list = (Array.isArray(o.material) ? o.material : [o.material]).map((old) => {
+      const e = mats[old.name] ?? {}; const m = new THREE.MeshStandardMaterial({ name: old.name, roughness: 0.72 });
+      if (e.map) jobs.push(tex(e.map, true).then((t) => { m.map = t; m.needsUpdate = true; }));
+      if (e.normal) jobs.push(tex(e.normal, false).then((t) => { m.normalMap = t; m.normalScale.set(0.6, 0.6); m.needsUpdate = true; }));
+      if (e.alpha) { m.alphaTest = 0.4; m.side = THREE.DoubleSide; }
+      if (old.name.endsWith("_glasses")) { m.transparent = true; m.opacity = 0.25; m.roughness = 0.1; }
+      return m;
+    });
+    o.material = Array.isArray(o.material) ? list : list[0];
+  });
+  await Promise.all(jobs);
+  const holder = new THREE.Group(); holder.add(r); holder.position.set(pos[0], pos[1] + lift, pos[2]); holder.rotation.y = rotY;
+  const mixer = new THREE.AnimationMixer(r);
+  const clip = anims.animations.find((c) => c.name === act) || anims.animations.find((c) => c.name === "idle");
+  // the walk clip carries root motion; keep people in place
+  if (clip && clip.name === "walk") { const tr = clip.tracks.find((x) => x.name === "Bip01.position"); if (tr) { const v = tr.values, n = tr.times.length; for (let i = 0; i < n; i++) { v[3 * i] = v[0]; v[3 * i + 2] = v[2]; } } }
+  if (clip) mixer.clipAction(clip).play();
+  return { holder, mixer };
+}
+const gl2 = {}; const load2 = (u) => gl2[u] ??= loader.loadAsync(u);
+
+const PRESETS = {
+  // warm study corner at golden hour
+  study: { wall: 0xe9dcc8, brick: 0xc98b6a, floor: 0xb98a5e, light: 0xffd9a8, items: [
+    ["steel_frame_shelves_02", [-1.1, 0, -1.55], 0],
+    ["side_table_01", [0.55, 0, -0.9], 0.3],
+    ["dining_chair_02", [0.1, 0, -0.35], 2.6],
+    ["potted_plant_04", [1.35, 0, -1.45], 0],
+  ], top: [0.55, 0.555, -0.9], cam: [0.35, 1.55, 4.3], look: [0, 0.95, -1.1] },
+  // calm lounge
+  lounge: { wall: 0xdfe6ea, floor: 0x9c7a5b, light: 0xfff1dc, items: [
+    ["sofa_02", [0, 0, -1.3], 0],
+    ["coffee_table_round_01", [0, 0, -0.15], 0],
+    ["potted_plant_04", [-1.45, 0, -1.4], 0],
+    ["planter_box_01", [1.5, 0, -1.4], 0],
+  ], top: [0, 0.43, -0.15], cam: [0.35, 1.55, 4.3], look: [0, 0.95, -1.1] },
+  // library / research
+  library: { wall: 0xe4d7c3, brick: 0xb57a5c, floor: 0x7d5c40, light: 0xffe2b8, items: [
+    ["steel_frame_shelves_02", [-1.25, 0, -1.6], 0],
+    ["steel_frame_shelves_02", [0, 0, -1.6], 0],
+    ["steel_frame_shelves_02", [1.25, 0, -1.6], 0],
+    ["mid_century_lounge_chair", [0.55, 0, -0.35], -0.5],
+    ["side_table_01", [-0.4, 0, -0.45], 0],
+  ], top: [-0.4, 0.555, -0.45], cam: [0.35, 1.55, 4.3], look: [0, 0.95, -1.1] },
+  // night study (moody blue + warm lamp)
+  night: { wall: 0x3a4060, brick: 0x585e86, floor: 0x5a4438, light: 0xffc985, night: true, items: [
+    ["steel_frame_shelves_02", [-1.1, 0, -1.55], 0],
+    ["side_table_01", [0.45, 0, -0.85], 0],
+    ["dining_chair_02", [0.45, 0, -1.42], 0],
+    ["potted_plant_04", [1.3, 0, -1.45], 0],
+  ], top: [0.45, 0.555, -0.75], lamp: true, seat: [0.45, 0, -1.4, 0], stand: [-0.5, 0, -0.2, 0.5], cam: [0.35, 1.55, 4.3], look: [0, 0.95, -1.1] },
+  // bedroom at night (day bed + desk lamp)
+  bedroom: { wall: 0x34395a, floor: 0x4a3a44, light: 0xffc985, night: true, items: [
+    ["vintage_day_bed", [-0.55, 0, -1.2], 0],
+    ["side_table_01", [0.95, 0, -1.1], 0],
+    ["potted_plant_04", [1.5, 0, -1.6], 0],
+  ], top: [0.95, 0.555, -1.1], lamp: true, cam: [0.35, 1.55, 4.3], look: [0, 0.95, -1.1] },
+  // cafe: bar chairs + round tables, bright
+  cafe: { wall: 0xefe1cf, floor: 0x8a6446, light: 0xffe0b5, items: [
+    ["coffee_table_round_01", [-0.2, 0, -0.6], 0],
+    ["bar_chair_round_01", [-1.2, 0, -0.9], 0.6],
+    ["bar_chair_round_01", [0.9, 0, -1.0], -0.5],
+    ["planter_box_01", [1.6, 0, -1.6], 0],
+    ["potted_plant_04", [-1.7, 0, -1.6], 0],
+  ], top: [-0.2, 0.43, -0.6], cam: [0.35, 1.55, 4.3], look: [0, 0.95, -1.1] },
+  // office / work
+  office: { wall: 0xdde3e8, brick: 0xa9b3bd, floor: 0x8a7a6a, light: 0xfff3e0, items: [
+    ["modern_wooden_cabinet", [-1.1, 0, -1.6], 0],
+    ["side_table_01", [0.45, 0, -0.85], 0],
+    ["dining_chair_02", [0.05, 0, -0.3], 2.7],
+    ["steel_frame_shelves_02", [1.4, 0, -1.6], 0],
+  ], top: [0.45, 0.555, -0.85], cam: [0.35, 1.55, 4.3], look: [0, 0.95, -1.1] },
+  // terrace outdoors
+  terrace: { wall: 0xcfd8dc, floor: 0x9a9088, light: 0xffe6b8, outdoor: true, items: [
+    ["outdoor_table_chair_set_01", [0, 0, -0.8], 0.2],
+    ["planter_box_01", [-1.5, 0, -1.6], 0],
+    ["potted_plant_04", [1.5, 0, -1.6], 0],
+  ], top: [0, 0.72, -0.8], cam: [0.35, 1.55, 4.3], look: [0, 0.95, -1.1] },
+};
+
+// Small context props built from primitives, set on the scene's table top.
+function prop(kind) {
+  const g = new THREE.Group();
+  const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5, ...o });
+  const add = (geo, m, x = 0, y = 0, z = 0, rx = 0) => { const k = new THREE.Mesh(geo, m); k.position.set(x, y, z); k.rotation.x = rx; k.castShadow = k.receiveShadow = true; g.add(k); return k; };
+  if (kind === "laptop") { add(new THREE.BoxGeometry(0.34, 0.015, 0.24), M(0x9aa0a8, { metalness: 0.6, roughness: 0.3 }), 0, 0.008); add(new THREE.BoxGeometry(0.34, 0.22, 0.01), M(0x2a2e35, { metalness: 0.5 }), 0, 0.115, -0.12, -0.25); const sc = add(new THREE.PlaneGeometry(0.3, 0.18), new THREE.MeshBasicMaterial({ color: 0x8fd0ff }), 0, 0.115, -0.113, -0.25); sc.castShadow = false; }
+  else if (kind === "books") { [[0xc0392b, 0.03], [0x2e86de, 0.065], [0xf1c40f, 0.1]].forEach(([c, y], i) => add(new THREE.BoxGeometry(0.22, 0.035, 0.16), M(c), (i % 2) * 0.01, y - 0.012)); }
+  else if (kind === "mug") { add(new THREE.CylinderGeometry(0.04, 0.036, 0.09, 32), M(0xf5f5f5, { roughness: 0.2 }), 0, 0.045); const h = add(new THREE.TorusGeometry(0.025, 0.007, 12, 24), M(0xf5f5f5, { roughness: 0.2 }), 0.045, 0.05); h.rotation.y = Math.PI / 2; add(new THREE.CylinderGeometry(0.035, 0.035, 0.005, 32), M(0x4a2a14), 0, 0.085); }
+  else if (kind === "lamp") { add(new THREE.CylinderGeometry(0.07, 0.08, 0.02, 32), M(0x2f6d74, { metalness: 0.4 }), 0, 0.01); add(new THREE.CylinderGeometry(0.008, 0.008, 0.3, 12), M(0x222222, { metalness: 0.6 }), 0, 0.16); add(new THREE.ConeGeometry(0.09, 0.12, 32, 1, true), M(0x2f6d74, { side: THREE.DoubleSide }), 0, 0.33); const l = new THREE.PointLight(0xffc27a, 3, 3, 1.5); l.position.set(0, 0.28, 0); l.castShadow = true; g.add(l); add(new THREE.SphereGeometry(0.03, 16, 12), new THREE.MeshBasicMaterial({ color: 0xfff1c4 }), 0, 0.29); }
+  else if (kind === "money") { for (let i = 0; i < 5; i++) add(new THREE.BoxGeometry(0.16, 0.018, 0.075), M(i % 2 ? 0x6fbf6a : 0x5aa858), (i % 3) * 0.008, 0.009 + i * 0.018); add(new THREE.BoxGeometry(0.03, 0.095, 0.078), M(0xf2c14e), 0, 0.045); }
+  else if (kind === "phone") { add(new THREE.BoxGeometry(0.075, 0.008, 0.15), M(0x111111, { metalness: 0.5 }), 0, 0.004); const sc = add(new THREE.PlaneGeometry(0.068, 0.14), new THREE.MeshBasicMaterial({ color: 0x7fd1ff }), 0, 0.0085, 0, -Math.PI / 2); sc.castShadow = false; }
+  else if (kind === "clock") { add(new THREE.CylinderGeometry(0.08, 0.08, 0.025, 48), M(0xffffff), 0, 0.1, 0, Math.PI / 2); add(new THREE.TorusGeometry(0.08, 0.008, 12, 48), M(0xc0392b, { metalness: 0.4 }), 0, 0.1, 0.0); add(new THREE.BoxGeometry(0.006, 0.055, 0.004), M(0x222222), 0, 0.12, 0.015); add(new THREE.BoxGeometry(0.04, 0.006, 0.004), M(0x222222), 0.016, 0.1, 0.015); add(new THREE.BoxGeometry(0.05, 0.02, 0.05), M(0x333333), 0, 0.01); }
+  else if (kind === "trophy") { const gold = M(0xf2c14e, { metalness: 0.9, roughness: 0.25 }); add(new THREE.CylinderGeometry(0.07, 0.03, 0.12, 32, 1, true), gold, 0, 0.16); add(new THREE.CylinderGeometry(0.012, 0.012, 0.07, 16), gold, 0, 0.07); add(new THREE.BoxGeometry(0.1, 0.035, 0.1), M(0x5b3a1e), 0, 0.017); }
+  else if (kind === "plant") { add(new THREE.CylinderGeometry(0.045, 0.035, 0.07, 24), M(0xc98b5a), 0, 0.035); add(new THREE.SphereGeometry(0.07, 20, 14), M(0x5aa04f), 0, 0.11); }
+  return g;
+}
+
+function skyTexture(night) {
+  const c = document.createElement("canvas"); c.width = 512; c.height = 640;
+  const g = c.getContext("2d");
+  const gr = g.createLinearGradient(0, 0, 0, 640);
+  if (night) { gr.addColorStop(0, "#0b1230"); gr.addColorStop(1, "#2a3a6e"); } else { gr.addColorStop(0, "#5fa8e8"); gr.addColorStop(0.7, "#bfe0f7"); gr.addColorStop(1, "#f6e6c8"); }
+  g.fillStyle = gr; g.fillRect(0, 0, 512, 640);
+  if (night) {
+    for (let i = 0; i < 90; i++) { g.fillStyle = `rgba(255,255,255,${0.3 + (i % 5) * 0.14})`; g.beginPath(); g.arc((i * 137) % 512, (i * 71) % 420, 0.8 + (i % 3) * 0.6, 0, 7); g.fill(); }
+    g.fillStyle = "#fff6d8"; g.shadowColor = "#fff2c0"; g.shadowBlur = 40; g.beginPath(); g.arc(360, 150, 46, 0, 7); g.fill(); g.shadowBlur = 0;
+    g.fillStyle = "#141a33"; for (let i = 0; i < 9; i++) { const h = 120 + (i * 53) % 200; g.fillRect(i * 60, 640 - h, 54, h); }
+    g.fillStyle = "#ffd77a"; for (let i = 0; i < 40; i++) g.fillRect(8 + (i * 47) % 500, 470 + (i * 31) % 150, 6, 8);
+  } else {
+    const cloud = (x, y, r) => { g.fillStyle = "rgba(255,255,255,0.92)"; for (const [dx, dy, k] of [[0, 0, 1], [r * .9, r * .1, .8], [-r * .9, r * .15, .75], [r * .4, -r * .45, .8], [-r * .35, -r * .35, .7]]) { g.beginPath(); g.arc(x + dx, y + dy, r * k, 0, 7); g.fill(); } };
+    cloud(140, 150, 48); cloud(390, 90, 36); cloud(330, 300, 42);
+    g.fillStyle = "#7fae6a"; for (let i = 0; i < 7; i++) { g.beginPath(); g.arc(i * 85, 610, 70 + (i % 3) * 18, 0, 7); g.fill(); }
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+function brickTexture(base, mortar) {
+  const c = document.createElement("canvas"); c.width = 1024; c.height = 1024;
+  const g = c.getContext("2d"); const col = new THREE.Color(base);
+  g.fillStyle = mortar; g.fillRect(0, 0, 1024, 1024);
+  const bh = 64, bw = 200;
+  for (let r = 0; r < 1024 / bh; r++) for (let k = -1; k < 1024 / bw + 1; k++) {
+    const x = k * bw + (r % 2 ? bw / 2 : 0), y = r * bh;
+    const v = 0.9 + ((r * 7 + k * 13) % 9) / 70;
+    g.fillStyle = `rgb(${col.r * 255 * v | 0},${col.g * 255 * v | 0},${col.b * 255 * v | 0})`;
+    g.fillRect(x + 5, y + 5, bw - 10, bh - 10);
+    g.fillStyle = "rgba(255,255,255,0.05)"; g.fillRect(x + 5, y + 5, bw - 10, 8);
+    g.fillStyle = "rgba(0,0,0,0.10)"; g.fillRect(x + 5, y + bh - 13, bw - 10, 8);
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(4, 3); t.anisotropy = 8; return t;
+}
+
+function woodTexture(base) {
+  const c = document.createElement("canvas"); c.width = 1024; c.height = 1024;
+  const g = c.getContext("2d"); const col = new THREE.Color(base);
+  for (let i = 0; i < 16; i++) {
+    const k = 0.86 + ((i * 37) % 9) / 40;
+    g.fillStyle = `rgb(${col.r * 255 * k | 0},${col.g * 255 * k | 0},${col.b * 255 * k | 0})`;
+    g.fillRect(0, i * 64, 1024, 64);
+    g.strokeStyle = "rgba(0,0,0,0.25)"; g.lineWidth = 2; g.beginPath(); g.moveTo(0, i * 64); g.lineTo(1024, i * 64); g.stroke();
+    const off = (i * 311) % 1024; g.beginPath(); g.moveTo(off, i * 64); g.lineTo(off, i * 64 + 64); g.stroke();
+    g.strokeStyle = "rgba(60,30,10,0.06)"; for (let j = 0; j < 6; j++) { g.beginPath(); g.moveTo(0, i * 64 + 8 + j * 9); g.bezierCurveTo(300, i * 64 + 4 + j * 9, 700, i * 64 + 14 + j * 9, 1024, i * 64 + 8 + j * 9); g.stroke(); }
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 3); t.anisotropy = 8; return t;
+}
+
+window.renderPreset = async (name, props = [], actors = [], shot = "") => {
+  const p = PRESETS[name] || PRESETS.study;
+  const scene = new THREE.Scene();
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.background = p.outdoor ? skyTexture(false) : new THREE.Color(p.wall);
+  // room shell
+  const mat = (c, r = 0.9) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), new THREE.MeshStandardMaterial({ map: woodTexture(p.floor), roughness: 0.45 }));
+  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(12, 8), new THREE.MeshStandardMaterial({ map: brickTexture(new THREE.Color(p.brick ?? p.wall).lerp(new THREE.Color(p.wall), 0.45).getHex(), p.night ? '#3a3648' : '#cfc6ba'), roughness: 0.92 })); back.position.set(0, 4, -2); back.receiveShadow = true; if (!p.outdoor) scene.add(back);
+  const side = new THREE.Mesh(new THREE.PlaneGeometry(12, 8), mat(p.wall)); side.rotation.y = Math.PI / 2; side.position.set(-2.6, 4, 2); side.receiveShadow = true; if (!p.outdoor) scene.add(side);
+  // skirting line for depth
+  const skirt = p.outdoor ? new THREE.Group() : new THREE.Mesh(new THREE.BoxGeometry(12, 0.08, 0.02), mat(0xffffff, 0.6)); skirt.position.set(0, 0.04, -1.98); scene.add(skirt);
+  // window on the back wall (glowing glass + frame) and a rug
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.9), new THREE.MeshBasicMaterial({ map: skyTexture(p.night), toneMapped: false }));
+  glass.position.set(1.05, 2.05, -1.985); if (!p.outdoor) scene.add(glass);
+  const fr = mat(0xf5f2ea, 0.5);
+  for (const [w, h, x, y] of p.outdoor ? [] : [[1.62, 0.07, 1.05, 3.0], [1.62, 0.07, 1.05, 1.1], [0.07, 1.95, 0.27, 2.05], [0.07, 1.95, 1.83, 2.05], [0.05, 1.9, 1.05, 2.05], [1.5, 0.05, 1.05, 2.05]]) {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.05), fr); b.position.set(x, y, -1.97); scene.add(b);
+  }
+  const rug = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.0), mat(p.night ? 0x3a2f4a : 0x7a5240, 1)); rug.rotation.x = -Math.PI / 2; rug.position.set(0.1, 0.005, -0.6); rug.receiveShadow = true; scene.add(rug);
+  const sun = new THREE.SpotLight(p.night ? 0x9fb4ff : 0xffd9a0, p.night ? 6 : 60, 12, 0.42, 0.35, 1.2);
+  sun.position.set(1.4, 3.6, -4.2); sun.target.position.set(-0.3, 0, 0.6); sun.shadow.mapSize.set(2048, 2048); sun.shadow.radius = 3; sun.castShadow = true; scene.add(sun, sun.target);
+  // lights: soft fill + warm key casting soft shadows + window light
+  scene.add(new THREE.HemisphereLight(p.night ? 0x6f82c9 : 0xeaf3ff, p.night ? 0x241c2a : 0x8a6a4a, p.night ? 0.55 : 1.15));
+  const key = new THREE.DirectionalLight(p.light, p.night ? 0.5 : 2.6);
+  key.position.set(-2.5, 4, 3); key.castShadow = true; key.shadow.mapSize.set(2048, 2048);
+  key.shadow.camera.left = -4; key.shadow.camera.right = 4; key.shadow.camera.top = 4; key.shadow.camera.bottom = -4; key.shadow.radius = 6;
+  scene.add(key);
+  glass.material.map.wrapS = THREE.RepeatWrapping;
+  if (p.night) { const lamp = new THREE.PointLight(0xffb062, 5, 4, 1.6); lamp.position.set((p.top?.[0] ?? 0.5) - 0.2, 1.05, (p.top?.[2] ?? -0.8) + 0.15); lamp.castShadow = true; lamp.shadow.radius = 4; scene.add(lamp); const rim = new THREE.DirectionalLight(0x9fb7ff, 0.9); rim.position.set(1.2, 2.5, -3); scene.add(rim); }
+  for (const it of p.items) await place(scene, ...it);
+  if (p.lamp && !props.includes("lamp")) props = ["lamp", ...props];
+  const n = Math.min(props.length, 3);
+  const anchors = {};
+  props.slice(0, 3).forEach((k, i) => { const o = prop(k); anchors[k] = o; o.position.set(p.top[0] + (i - (n - 1) / 2) * 0.17, p.top[1], p.top[2] + (i % 2) * 0.03); o.rotation.y = -0.35 + i * 0.25; scene.add(o); });
+  const mixers = []; let focus = null;
+  for (const [i, a] of actors.slice(0, 2).entries()) {
+    const sit = a.act === "desk" || a.act === "relax";
+    // standing presenters face the camera in the open floor in front of the furniture
+    const at = sit ? (p.seat || [0.1, 0, -0.35, 2.55]) : (actors.length > 1 ? [-0.55 + i * 1.0, 0, 0.35, 0.35 - i * 0.7] : [-0.25, 0, 0.45, 0.12]);
+    if (sit && p.items.some((it) => it[0] === "dining_chair_02")) scene.children.filter((o) => o.userData.kind === "dining_chair_02").forEach((c) => { c.visible = a.keepChair !== false; });
+    const h = await human(a.who || "m1", a.act || "idle", [at[0], at[1], at[2]], at[3], a.lift ?? 0);
+    scene.add(h.holder); mixers.push(h.mixer);
+    if (!sit && !focus) focus = [at[0], at[2]];
+  }
+  const cam = new THREE.PerspectiveCamera(44, W / H, 0.05, 50);
+  cam.aspect = renderer.domElement.width / renderer.domElement.height; cam.updateProjectionMatrix();
+  cam.position.set(...p.cam); cam.lookAt(...p.look);
+  const composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, cam));
+  const ao = new GTAOPass(scene, cam, renderer.domElement.width, renderer.domElement.height);
+  ao.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.2, thickness: 1.2, scale: 1.4, samples: 12 });
+  ao.blendIntensity = 0.8; composer.addPass(ao);
+  composer.addPass(new OutputPass());
+  window.__cur = { scene, cam, p, mixers, anchors, focus, shot, deskShot: !actors.length && !!p.top, composer, sky: glass.material.map, plants: scene.children.filter((o) => /plant|planter/.test(o.userData.kind || "")), key, sun };
+  composer.render();
+  return true;
+};
+
+// Living shot: the camera glides through the room (dolly in + slide), the sky
+// drifts past the window, plants sway and sunlight breathes. t in seconds.
+window.renderShot = (t, dur, dir = 1) => {
+  const c = window.__cur; if (!c) return false;
+  const k = Math.min(1, t / Math.max(0.1, dur)), e = k * k * (3 - 2 * k);
+  // shot types: close (face), wide (whole room), screen (laptop), desk, medium (default)
+  if (c.shot === "screen" && c.anchors?.laptop) {
+    const lp = new THREE.Box3().setFromObject(c.anchors.laptop).getCenter(new THREE.Vector3());
+    c.cam.position.set(lp.x + dir * 0.12 * (1 - e), lp.y + 0.16, lp.z + 0.62 - 0.18 * e); c.cam.lookAt(lp.x, lp.y + 0.08, lp.z - 0.05);
+  } else if (c.shot === "wide") {
+    const [x, y, z] = c.p.cam, [lx, ly, lz] = c.p.look;
+    c.cam.position.set(x + dir * (0.6 * e - 0.3), y + 0.25, z + 0.4 - 0.4 * e); c.cam.lookAt(lx, ly, lz);
+  } else if (c.shot === "close" && c.focus) {
+    const [fx, fz] = c.focus;
+    c.cam.position.set(fx + 0.25 * dir * (1 - e) + 0.08, 1.68, fz + 1.35 - 0.2 * e); c.cam.lookAt(fx + 0.03, 1.72, fz);
+  } else if (c.shot === "close" && c.mixers?.length && c.p.seat) {
+    const [sx, , sz] = c.p.seat;
+    c.cam.position.set(sx + 0.3 * dir * (1 - e), 1.3, sz + 1.75 - 0.25 * e); c.cam.lookAt(sx, 1.12, sz);
+  // a standing presenter: frame them waist-up, slow push-in and slight orbit
+  } else if (c.focus) {
+    const [fx, fz] = c.focus;
+    c.cam.position.set(fx + 0.5 * dir * (1 - e) + 0.12, 1.62, fz + 2.9 - 0.55 * e);
+    c.cam.lookAt(fx + 0.04, 1.78, fz);
+  } else if (c.deskShot) {
+    // no people: a close, front-on shot of the desk so the props read clearly
+    const [tx, ty, tz] = c.p.top;
+    c.cam.position.set(tx + dir * (0.35 - 0.5 * e), ty + 0.62 - 0.08 * e, tz + 1.75 - 0.45 * e);
+    c.cam.lookAt(tx, ty + 0.38, tz);
+  } else {
+  const [x, y, z] = c.p.cam, [lx, ly, lz] = c.p.look;
+  c.cam.position.set(x + dir * (0.45 * e - 0.2), y - 0.12 * e, z - 0.9 * e);
+  c.cam.lookAt(lx + dir * 0.12 * e, ly - 0.05 * e, lz);
+  }
+  if (c.sky) c.sky.offset.x = (t * 0.012) % 1;
+  for (const [i, pl] of c.plants.entries()) pl.rotation.z = Math.sin(t * 1.3 + i) * 0.025;
+  c.sun.intensity = c.sun.userData.base ??= c.sun.intensity; c.sun.intensity = c.sun.userData.base * (1 + 0.06 * Math.sin(t * 0.8));
+  for (const m of c.mixers || []) m.setTime(t);
+  c.composer.render();
+  // screen positions (in 1080x1920 video space) of the props, for callouts
+  const out = {};
+  for (const [k, o] of Object.entries(c.anchors || {})) {
+    const v = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()).project(c.cam);
+    out[k] = [Math.round((v.x + 1) / 2 * 1080), Math.round((1 - v.y) / 2 * 1920)];
+  }
+  return out;
+};
+window.setSize = (w, h) => { renderer.setSize(w, h); return true; };
+window.ready = true;
+</script>
+</body>
+</html>

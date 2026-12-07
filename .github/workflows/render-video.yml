@@ -1,0 +1,138 @@
+# Renders a short video for a NORS content item with MoneyPrinterTurbo
+# (MIT, https://github.com/harry0703/MoneyPrinterTurbo), uploads it to
+# Vercel Blob and reports back to NORS Command Center.
+#
+# Triggered by NORS ("Buat video"). Repository secrets needed:
+#   PIXABAY_API_KEY         free key from https://pixabay.com/api/docs/ (or PEXELS_API_KEY)
+name: Render video
+
+on:
+  workflow_dispatch:
+    inputs:
+      code: { description: "Content code (CNT-0001)", required: true }
+      script: { description: "Narration script", required: true }
+      terms: { description: "Stock footage search terms, comma separated", required: true }
+      voice: { description: "TTS voice", required: true, default: "id-ID-GadisNeural-Female" }
+      aspect: { description: "9:16, 16:9 or 1:1", required: true, default: "9:16" }
+
+concurrency:
+  group: render-${{ inputs.code }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  id-token: write # OIDC: NORS verifies this run came from our repo, no shared secret
+
+env:
+  MPT_REF: d4ba1f9205a3cc4be400226a43f8f40d0f796a3c # pinned MoneyPrinterTurbo commit
+  CODE: ${{ inputs.code }}
+  SCRIPT: ${{ inputs.script }}
+  TERMS: ${{ inputs.terms }}
+  VOICE: ${{ inputs.voice }}
+  ASPECT: ${{ inputs.aspect }}
+  NORS_APP_URL: https://nors-command-center.vercel.app
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Validate input
+        run: |
+          [[ "$CODE" =~ ^CNT-[0-9]{4,}$ ]] || { echo "bad code"; exit 1; }
+          [[ "$ASPECT" =~ ^(9:16|16:9|1:1)$ ]] || { echo "bad aspect"; exit 1; }
+          [[ "$VOICE" =~ ^[a-zA-Z]{2}-[A-Z]{2}-[A-Za-z]+Neural-(Male|Female)$ ]] || { echo "bad voice"; exit 1; }
+
+      - uses: actions/checkout@v4
+        with:
+          path: nors
+          sparse-checkout: .github/scripts
+
+      - name: Tell NORS the render started
+        run: nors/.github/scripts/notify.sh RENDERING
+        continue-on-error: true
+
+      - uses: actions/checkout@v4
+        with:
+          repository: harry0703/MoneyPrinterTurbo
+          ref: ${{ env.MPT_REF }}
+          path: mpt
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: mpt/requirements.txt
+
+      - name: Install
+        working-directory: mpt
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          pip install -q -r requirements.txt
+
+      - name: Configure
+        working-directory: mpt
+        env:
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+        run: |
+          cp config.example.toml config.toml
+          # Pixabay if its key is set (Pexels paused new keys), else Pexels.
+          if [ -n "$PIXABAY_API_KEY" ]; then echo "SOURCE=pixabay" >> "$GITHUB_ENV"; else echo "SOURCE=pexels" >> "$GITHUB_ENV"; fi
+          python - <<'PY'
+          import os, toml
+          cfg = toml.load("config.toml")
+          app = cfg.setdefault("app", {})
+          if os.environ.get("PIXABAY_API_KEY"):
+              app["pixabay_api_keys"] = [os.environ["PIXABAY_API_KEY"]]
+              app["video_source"] = "pixabay"
+          else:
+              app["pexels_api_keys"] = [os.environ["PEXELS_API_KEY"]]
+              app["video_source"] = "pexels"
+          cfg["app"]["subtitle_provider"] = "edge"
+          toml.dump(cfg, open("config.toml", "w"))
+          PY
+
+      - name: Render with MoneyPrinterTurbo
+        working-directory: mpt
+        run: |
+          python cli.py \
+            --video-script "$SCRIPT" \
+            --video-terms "$TERMS" \
+            --voice-name "$VOICE" \
+            --video-aspect "$ASPECT" \
+            --video-source "$SOURCE" \
+            --font-name BeVietnamPro-Bold.ttf \
+            --subtitle-position bottom \
+            --stop-at video > result.json
+          python - <<'PY'
+          import json, os
+          r = json.load(open("result.json"))
+          video = (r.get("result") or {}).get("videos", [None])[0]
+          if not video or not os.path.exists(video):
+              raise SystemExit("no video produced")
+          open(os.environ["GITHUB_ENV"], "a").write(f"VIDEO_PATH={os.path.abspath(video)}\n")
+          print("video:", video, os.path.getsize(video), "bytes")
+          PY
+
+      - name: Upload to Vercel Blob
+        run: |
+          # NORS returns a one-off presigned upload URL for this video (no Blob secret in GitHub).
+          ID=$(nors/.github/scripts/oidc-token.sh)
+          RESP=$(curl -sS -X POST -H "Authorization: Bearer $ID" -H "content-type: application/json" \
+            -d "{\"code\":\"$CODE\"}" "$NORS_APP_URL/api/render-upload-token")
+          UPLOAD_URL=$(printf '%s' "$RESP" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("uploadUrl") or "")') || true
+          if [ -z "$UPLOAD_URL" ]; then echo "NORS refused the upload: $RESP"; exit 1; fi
+          OUT=$(curl -sS --fail-with-body -X PUT \
+            -H "x-api-version: 13" -H "x-vercel-blob-access: public" -H "x-content-type: video/mp4" \
+            -H "content-type: video/mp4" --data-binary @"$VIDEO_PATH" "$UPLOAD_URL")
+          echo "$OUT" | head -c 400; echo
+          URL=$(printf '%s' "$OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["url"])')
+          echo "VIDEO_URL=$URL" >> "$GITHUB_ENV"
+
+      - name: Tell NORS the video is ready
+        run: nors/.github/scripts/notify.sh DONE "$VIDEO_URL"
+
+      - name: Tell NORS the render failed
+        if: failure()
+        run: nors/.github/scripts/notify.sh FAILED "" "Render gagal di GitHub Actions. Lihat log run ${{ github.run_id }}."

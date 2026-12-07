@@ -1,0 +1,1172 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@600;800&family=Inter+Tight:wght@700;800&family=JetBrains+Mono:wght@500;700&display=block" rel="stylesheet">
+<style>
+  html, body { margin: 0; background: #000; overflow: hidden; }
+  svg { display: block; }
+  text { font-family: Poppins, "DejaVu Sans", sans-serif; }
+</style>
+</head>
+<body>
+<svg id="v" width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg"></svg>
+<svg width="0" height="0" style="position:absolute"><defs><filter id="blur"><feGaussianBlur stdDeviation="18"/></filter><filter id="soft" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="14" stdDeviation="22" flood-color="#000" flood-opacity=".35"/></filter><linearGradient id="fadeDown" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".45"/></linearGradient></defs></svg>
+<script>
+// NORS 2D explainer player. render(t) draws the frame at time t (seconds),
+// deterministic, so the recorder can step frame by frame.
+// Style: flat cartoon, thick dark outlines, round-head characters, cards,
+// big subtitles with the spoken word highlighted.
+const W = 1080, H = 1920, INK = "#2b2b33";
+let SPEC = null, TL = null, CHAR = {};
+
+const ease = (x) => x <= 0 ? 0 : x >= 1 ? 1 : 1 - Math.pow(1 - x, 3);
+// Prompt Motion standard: no bouncy easing. Critically damped spring (fast in, soft settle, no overshoot).
+const back = (x) => { if (x <= 0) return 0; if (x >= 1) return 1; const w = 9; return 1 - (1 + w * x) * Math.exp(-w * x) * (1 - x); };
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const shade = (hex, k) => { const n = parseInt(hex.slice(1), 16); const f = (v) => Math.max(0, Math.min(255, Math.round(v * k))); return "#" + [n >> 16, (n >> 8) & 255, n & 255].map((v) => f(v).toString(16).padStart(2, "0")).join(""); };
+
+// ───────── backgrounds (drawn into a W x h panel) ─────────
+let WIN_ID = 0;
+function window_(x, y, w, h, night) {
+  const id = `win${++WIN_ID}`;
+  let s = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${night ? "#1d2a52" : "#bfe3f5"}" stroke="${INK}" stroke-width="8"/>`;
+  // Scenery is clipped to the glass so nothing spills onto the wall.
+  s += `<clipPath id="${id}"><rect x="${x + 4}" y="${y + 4}" width="${w - 8}" height="${h - 8}" rx="8"/></clipPath><g clip-path="url(#${id})">`;
+  if (night) for (let i = 0; i < 18; i++) { const bx = x + 30 + (i * 97) % (w - 60), by = y + 40 + ((i * 53) % (h - 80)); s += `<rect x="${bx}" y="${by}" width="22" height="26" fill="#f6d36b" opacity="${0.6 + (i % 3) * 0.15}"/>`; }
+  else s += `<circle cx="${x + w * 0.68}" cy="${y + h * 0.92}" r="${h * 0.38}" fill="#7fb069"/><circle cx="${x + w * 0.3}" cy="${y + h}" r="${h * 0.32}" fill="#8fc078"/><rect x="${x}" y="${y + h * 0.78}" width="${w}" height="${h * 0.22}" fill="#9ad17e"/>`;
+  s += `</g>`;
+  s += `<line x1="${x + w / 2}" y1="${y}" x2="${x + w / 2}" y2="${y + h}" stroke="${INK}" stroke-width="6"/><line x1="${x}" y1="${y + h / 2}" x2="${x + w}" y2="${y + h / 2}" stroke="${INK}" stroke-width="6"/>`;
+  return s;
+}
+function bg(name, h) {
+  const night = /night/.test(name);
+  const walls = { bedroom_night: "#3a3f78", bedroom_day: "#f3e6d3", classroom: "#f4e8d4", library: "#e9dcc4", cafe: "#f2d9c0", office: "#e6ecf2", street: "#9fd3ee", park: "#a9dcf2", plain: "#fdf6ea", space: "#141833" };
+  const wall = walls[name] || walls.plain;
+  let s = `<rect width="${W}" height="${h}" fill="${wall}"/>`;
+  // "paper": clean UI aesthetic — soft grid on a warm off-white sheet.
+  if (name === "paper" || name === "grid") {
+    s = `<rect width="${W}" height="${h}" fill="#eef0e6"/>`;
+    for (let x = 0; x <= W; x += 72) s += `<line x1="${x}" y1="0" x2="${x}" y2="${h}" stroke="#dfe2d4" stroke-width="2"/>`;
+    for (let y = 0; y <= h; y += 72) s += `<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="#dfe2d4" stroke-width="2"/>`;
+    return s;
+  }
+  const floorY = h * 0.66;
+  if (name === "street" || name === "park") {
+    s += `<rect y="${floorY}" width="${W}" height="${h - floorY}" fill="${name === "park" ? "#86c06c" : "#9aa0a8"}"/>`;
+    if (name === "street") for (let i = 0; i < 5; i++) s += `<rect x="${i * 230 - 20}" y="${floorY - 260 - (i % 2) * 120}" width="200" height="${260 + (i % 2) * 120}" fill="${["#e7b98c", "#c9d6e3", "#e6c9a8", "#b9c7d6", "#efd2b5"][i]}" stroke="${INK}" stroke-width="6"/>`;
+    else for (let i = 0; i < 4; i++) s += `<circle cx="${120 + i * 280}" cy="${floorY - 90}" r="110" fill="#6aa65a" stroke="${INK}" stroke-width="6"/><rect x="${110 + i * 280}" y="${floorY - 10}" width="20" height="40" fill="#8a5a3c"/>`;
+    return s;
+  }
+  if (name === "space") {
+    for (let i = 0; i < 60; i++) s += `<circle cx="${(i * 173) % W}" cy="${(i * 311) % h}" r="${1 + (i % 3)}" fill="#fff" opacity="${0.4 + (i % 4) * 0.15}"/>`;
+    return s;
+  }
+  // indoor: wainscot + floor
+  s += `<rect y="${floorY - 140}" width="${W}" height="140" fill="${night ? "#2f3466" : "#d9a46c"}"/>`;
+  for (let x = 0; x < W; x += 120) s += `<line x1="${x}" y1="${floorY - 140}" x2="${x}" y2="${floorY}" stroke="${night ? "#262a56" : "#c58f5a"}" stroke-width="4"/>`;
+  s += `<rect y="${floorY}" width="${W}" height="${h - floorY}" fill="${night ? "#2a2d55" : "#c9b59d"}"/>`;
+  for (let y = floorY + 50; y < h; y += 70) s += `<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="${night ? "#24274b" : "#bba68c"}" stroke-width="3"/>`;
+  if (name === "classroom") s += `<rect x="60" y="${h * 0.12}" width="560" height="${h * 0.28}" rx="12" fill="#f8fbf8" stroke="#7a7f86" stroke-width="12"/>` + window_(700, h * 0.14, 320, h * 0.3, false);
+  else if (name === "library") for (let r = 0; r < 3; r++) { s += `<rect x="60" y="${h * 0.1 + r * 150}" width="960" height="18" fill="#8a5a3c"/>`; for (let b = 0; b < 16; b++) s += `<rect x="${80 + b * 58}" y="${h * 0.1 + r * 150 - 100 + (b % 3) * 10}" width="44" height="${100 - (b % 3) * 10}" fill="${["#d1495b", "#00798c", "#edae49", "#66a182", "#30638e"][b % 5]}" stroke="${INK}" stroke-width="3"/>`; }
+  else if (name === "cafe") s += `<rect x="80" y="${h * 0.1}" width="420" height="260" rx="14" fill="#3b3a36" stroke="${INK}" stroke-width="8"/><text x="290" y="${h * 0.1 + 80}" font-size="44" font-weight="800" fill="#f6efe2" text-anchor="middle">MENU</text>` + window_(620, h * 0.1, 380, h * 0.3, false);
+  else if (name === "office") s += window_(560, h * 0.1, 440, h * 0.32, false) + `<rect x="80" y="${h * 0.14}" width="360" height="240" fill="#fff" stroke="${INK}" stroke-width="8"/><polyline points="110,${h * 0.14 + 200} 200,${h * 0.14 + 140} 290,${h * 0.14 + 170} 410,${h * 0.14 + 60}" fill="none" stroke="#34c759" stroke-width="12"/>`;
+  else { // bedroom
+    s += window_(620, h * 0.08, 400, h * 0.34, night);
+    s += `<rect x="70" y="${h * 0.06}" width="420" height="${h * 0.26}" rx="10" fill="#b07a4c" stroke="${INK}" stroke-width="8"/>`;
+    [["#f3d36b", 100, 0.09], ["#f2a7b8", 260, 0.1], ["#cfd8f6", 140, 0.2], ["#e7e1d6", 330, 0.19]].forEach(([c, x, y], i) => { s += `<rect x="${x}" y="${h * y}" width="120" height="110" fill="${c}" stroke="${INK}" stroke-width="4" transform="rotate(${(i % 2 ? 4 : -5)} ${x + 60} ${h * y + 55})"/><circle cx="${x + 60}" cy="${h * y + 12}" r="8" fill="#d33"/>`; });
+  }
+  if (night) s += `<rect width="${W}" height="${h}" fill="#0a0e2a" opacity="0.18"/>`;
+  return s;
+}
+
+// ───────── characters ─────────
+function face(kind, t, seed, anime) {
+  const blink = ((t + seed) % 3.4) < 0.12;
+  const eyeY = -6;
+  // Big expressive anime eyes with iris + shine (the cool mascot look).
+  const animeEye = (cx, s) => {
+    const h = kind === "shock" ? 40 : 34, w = 26 * s;
+    return `<ellipse cx="${cx}" cy="${eyeY}" rx="${w}" ry="${h}" fill="#fff" stroke="${INK}" stroke-width="6"/>`
+      + `<ellipse cx="${cx + s * 2}" cy="${eyeY + 3}" rx="${w - 7}" ry="${h - 6}" fill="#4a6b8a"/>`
+      + `<ellipse cx="${cx + s * 2}" cy="${eyeY + 6}" rx="${w - 13}" ry="${h - 13}" fill="#1b2433"/>`
+      + `<circle cx="${cx - 6}" cy="${eyeY - 10}" r="8" fill="#fff"/><circle cx="${cx + 7}" cy="${eyeY + 12}" r="4" fill="#fff" opacity=".8"/>`;
+  };
+  let eyes;
+  if (anime) {
+    eyes = blink ? `<path d="M-50 ${eyeY} q18 14 36 0 M14 ${eyeY} q18 14 36 0" stroke="${INK}" stroke-width="7" fill="none" stroke-linecap="round"/>`
+      : kind === "tired" ? `<path d="M-50 ${eyeY} q18 10 36 0 M14 ${eyeY} q18 10 36 0" stroke="${INK}" stroke-width="7" fill="none" stroke-linecap="round"/>`
+      : animeEye(-32, 1) + animeEye(32, -1);
+  } else eyes = blink ? `<line x1="-42" y1="${eyeY}" x2="-22" y2="${eyeY}" stroke="${INK}" stroke-width="7" stroke-linecap="round"/><line x1="22" y1="${eyeY}" x2="42" y2="${eyeY}" stroke="${INK}" stroke-width="7" stroke-linecap="round"/>`
+    : kind === "tired" ? `<path d="M-44 ${eyeY} q12 8 24 0 M20 ${eyeY} q12 8 24 0" stroke="${INK}" stroke-width="7" fill="none" stroke-linecap="round"/>`
+    : `<circle cx="-32" cy="${eyeY}" r="${kind === "shock" ? 13 : 10}" fill="${INK}"/><circle cx="32" cy="${eyeY}" r="${kind === "shock" ? 13 : 10}" fill="${INK}"/>`;
+  const brows = { shock: "M-48 -48 q16 -12 32 0 M16 -48 q16 -12 32 0", sad: "M-48 -36 l30 -10 M18 -46 l30 10", think: "M-48 -40 l30 0 M18 -48 l30 6", smirk: "M-48 -40 l30 -4 M18 -44 l30 0", happy: "M-46 -42 q14 -10 28 0 M18 -42 q14 -10 28 0" }[kind] || "M-46 -40 l28 0 M18 -40 l28 0";
+  const mouth = { happy: `<path d="M-26 22 q26 30 52 0 z" fill="#c0392b" stroke="${INK}" stroke-width="6" stroke-linejoin="round"/>`, shock: `<ellipse cx="0" cy="34" rx="16" ry="20" fill="#7b1f1f" stroke="${INK}" stroke-width="6"/>`, sad: `<path d="M-22 38 q22 -18 44 0" stroke="${INK}" stroke-width="7" fill="none" stroke-linecap="round"/>`, think: `<path d="M-14 30 l26 -4" stroke="${INK}" stroke-width="7" stroke-linecap="round"/>`, smirk: `<path d="M-18 30 q20 8 36 -8" stroke="${INK}" stroke-width="7" fill="none" stroke-linecap="round"/>`, tired: `<path d="M-16 32 l32 0" stroke="${INK}" stroke-width="7" stroke-linecap="round"/>` }[kind] || `<path d="M-20 26 q20 12 40 0" stroke="${INK}" stroke-width="7" fill="none" stroke-linecap="round"/>`;
+  const blush = kind === "happy" ? `<ellipse cx="-56" cy="18" rx="14" ry="8" fill="#f4a3a3" opacity=".7"/><ellipse cx="56" cy="18" rx="14" ry="8" fill="#f4a3a3" opacity=".7"/>` : "";
+  return `<path d="${brows}" stroke="${INK}" stroke-width="7" fill="none" stroke-linecap="round"/>${eyes}${mouth}${blush}`;
+}
+function hair(c) {
+  const col = c.hairColor || "#1d1d22";
+  if (c.hair === "long") return `<path d="M-100 -10 q-6 -110 100 -112 q106 2 100 112 l8 150 q-30 14 -40 0 l-6 -150 q-60 -40 -124 -10 l-6 160 q-12 14 -40 0 z" fill="${col}" stroke="${INK}" stroke-width="7"/>`;
+  if (c.hair === "bun") return `<circle cx="0" cy="-118" r="38" fill="${col}" stroke="${INK}" stroke-width="7"/><path d="M-98 -20 q0 -100 98 -102 q98 2 98 102 q-50 -50 -98 -48 q-50 -2 -98 48z" fill="${col}" stroke="${INK}" stroke-width="7"/>`;
+  if (c.hair === "curly") { let s = ""; for (let i = 0; i < 9; i++) { const a = Math.PI * (1.05 + i * 0.11); s += `<circle cx="${Math.cos(a) * 92}" cy="${Math.sin(a) * 92 - 6}" r="34" fill="${col}" stroke="${INK}" stroke-width="6"/>`; } return s; }
+  if (c.hair === "bald") return "";
+  if (c.hair === "spiky") {
+    // Anime spikes: a spiky top mass + short jagged fringe that stops above the eyes.
+    const top = `<path d="M-102 -46 C-122 -100 -84 -152 -44 -126 C-64 -180 -6 -186 -14 -128 C16 -198 72 -166 44 -118 C94 -156 134 -104 100 -72 C118 -58 110 -46 94 -44 Z" fill="${col}" stroke="${INK}" stroke-width="7" stroke-linejoin="round"/>`;
+    const fringe = `<path d="M-96 -64 l18 24 l16 -26 l18 26 l16 -26 l18 26 l16 -26 l18 24 l16 -22 L96 -64 Q0 -98 -96 -64 Z" fill="${col}" stroke="${INK}" stroke-width="7" stroke-linejoin="round"/>`;
+    const streak = c.streak ? `<path d="M-30 -132 l-10 90 l20 2 l6 -92z" fill="${c.streak}" stroke="${INK}" stroke-width="4"/>` : "";
+    return top + streak + fringe;
+  }
+  return `<path d="M-100 -12 q-4 -104 100 -106 q104 2 100 106 l-14 -28 l-18 22 l-16 -30 l-20 24 l-20 -30 l-22 26 l-20 -28 l-22 24 l-16 -26 l-18 22 z" fill="${col}" stroke="${INK}" stroke-width="7" stroke-linejoin="round"/>`;
+}
+// Accessories make a character recognizable: a cap with a badge, glasses.
+function accessory(c) {
+  let s = "";
+  if (c.glasses) s += `<g fill="none" stroke="${INK}" stroke-width="7"><circle cx="-32" cy="-10" r="26" fill="#bfe9ff" fill-opacity=".25"/><circle cx="32" cy="-10" r="26" fill="#bfe9ff" fill-opacity=".25"/><line x1="-6" y1="-12" x2="6" y2="-12"/><line x1="-58" y1="-14" x2="-80" y2="-20"/><line x1="58" y1="-14" x2="80" y2="-20"/></g>`;
+  if (c.cap) {
+    const col = c.capColor || "#5a7d46";
+    s += `<path d="M-104 -34 q4 -96 104 -96 q100 0 104 96 q-104 -34 -208 0z" fill="${col}" stroke="${INK}" stroke-width="8" stroke-linejoin="round"/>`
+       + `<path d="M-104 -34 q-70 6 -92 34 q40 10 92 0z" fill="${shadeOf(col, 0.85)}" stroke="${INK}" stroke-width="8" stroke-linejoin="round"/>`;
+    if (c.badge) s += `<circle cx="0" cy="-74" r="30" fill="#fff" stroke="${INK}" stroke-width="6"/><text y="-64" font-size="38" font-weight="800" fill="${col}" text-anchor="middle">${esc(c.badge)}</text>`;
+  } else if (c.beanie) {
+    const col = c.capColor || "#6b7d3f";
+    s += `<path d="M-100 -20 q0 -104 100 -104 q100 0 100 104 q-50 -26 -100 -24 q-50 -2 -100 24z" fill="${col}" stroke="${INK}" stroke-width="8"/><rect x="-104" y="-28" width="208" height="30" rx="14" fill="${shadeOf(col, 1.1)}" stroke="${INK}" stroke-width="7"/>`;
+    if (c.badge) s += `<rect x="-26" y="-96" width="52" height="30" rx="8" fill="#fff" stroke="${INK}" stroke-width="5"/><text y="-74" font-size="26" font-weight="800" fill="${col}" text-anchor="middle">${esc(c.badge)}</text>`;
+  }
+  return s;
+}
+function shadeOf(hex, k) { const n = parseInt(hex.slice(1), 16); const f = (v) => Math.max(0, Math.min(255, Math.round(v * k))); return "#" + [n >> 16, (n >> 8) & 255, n & 255].map((v) => f(v).toString(16).padStart(2, "0")).join(""); }
+function character(c, pose, faceKind, t, seed, label) {
+  const skin = c.skin || "#fff4e2", shirt = c.shirt || "#4f7a5a";
+  const breathe = 1 + Math.sin((t + seed) * 2.2) * 0.012;
+  const covered = c.cap || c.beanie;
+  const head = (dx = 0, dy = 0, rot = 0) => `<g transform="translate(${dx} ${dy}) rotate(${rot})">${c.hair === "long" ? hair(c) : ""}<circle r="104" fill="${skin}" stroke="${INK}" stroke-width="8"/>${face(faceKind, t, seed, c.anime)}${covered ? accessory(c) : (c.hair === "long" ? `<path d="M-100 -12 q-4 -104 100 -106 q104 2 100 106 q-40 -60 -100 -62 q-60 2 -100 62z" fill="${c.hairColor || "#1d1d22"}" stroke="${INK}" stroke-width="7"/>` : hair(c)) + (c.glasses ? accessory({ glasses: true }) : "")}</g>`;
+  const chest = c.chestN ? `<circle cx="42" cy="150" r="26" fill="#4cd964" stroke="${INK}" stroke-width="5"/><text x="42" y="162" font-size="30" font-weight="800" fill="${INK}" text-anchor="middle">N</text>` : "";
+  const torso = `<path d="M-78 120 q0 -70 78 -72 q78 2 78 72 l6 150 q-84 18 -168 0 z" fill="${shirt}" stroke="${INK}" stroke-width="8" stroke-linejoin="round"/><path d="M-12 62 l0 52 M12 62 l0 52" stroke="#fff" stroke-width="6" stroke-linecap="round"/><circle cx="-12" cy="116" r="6" fill="#fff"/><circle cx="12" cy="116" r="6" fill="#fff"/>${chest}`;
+  const legs = `<path d="M-40 268 l-6 120 M40 268 l6 120" stroke="${INK}" stroke-width="16" stroke-linecap="round"/><path d="M-76 392 q30 -20 40 0 z M36 392 q10 -20 40 0z" fill="#f4f4f4" stroke="${INK}" stroke-width="6"/>`;
+  const arm = (x1, y1, x2, y2) => `<path d="M${x1} ${y1} L${x2} ${y2}" stroke="${INK}" stroke-width="16" stroke-linecap="round"/><circle cx="${x2}" cy="${y2}" r="16" fill="#fff" stroke="${INK}" stroke-width="6"/>`;
+  const wave = Math.sin(t * 8) * 10;
+  let body = "";
+  if (pose === "sit_desk") {
+    const write = Math.sin(t * 10) * 6;
+    body = `<rect x="70" y="40" width="110" height="250" rx="26" fill="#3c4a7a" stroke="${INK}" stroke-width="8"/>` + torso + arm(-60, 140, -150 + write, 230) + arm(60, 140, -40, 236) + head(0, -40);
+  } else if (pose === "think") body = legs + torso + arm(-60, 140, -90, 250) + arm(60, 140, 50, 30) + head(0, -40, -4) + `<g opacity="${0.6 + 0.4 * Math.sin(t * 3)}"><circle cx="150" cy="-180" r="14" fill="#fff" stroke="${INK}" stroke-width="5"/><circle cx="190" cy="-240" r="22" fill="#fff" stroke="${INK}" stroke-width="5"/><text x="230" y="-290" font-size="80" font-weight="800" fill="${INK}">?</text></g>`;
+  else if (pose === "cheer") body = legs + torso + arm(-60, 130, -150, -40 + wave) + arm(60, 130, 150, -40 - wave) + head(0, -40 + Math.abs(Math.sin(t * 6)) * -10);
+  else if (pose === "sleep") body = torso + arm(-60, 140, -140, 220) + arm(60, 140, 140, 220) + head(0, 60, 70) + `<text x="120" y="${-60 - (t * 30) % 60}" font-size="60" font-weight="800" fill="#7aa2ff" opacity=".85">Z</text><text x="170" y="${-120 - (t * 30) % 60}" font-size="44" font-weight="800" fill="#7aa2ff" opacity=".6">z</text>`;
+  else if (pose === "phone") body = legs + torso + arm(-60, 140, -30, 60) + arm(60, 140, 30, 64) + `<rect x="-40" y="10" width="80" height="120" rx="14" fill="#222" stroke="${INK}" stroke-width="6"/><rect x="-30" y="22" width="60" height="92" rx="6" fill="#7fd1ff" opacity="${0.7 + 0.3 * Math.sin(t * 4)}"/>` + head(0, -50, 6);
+  else if (pose === "point") body = legs + torso + arm(-60, 140, -90, 250) + arm(60, 130, 190, 40) + head(0, -40);
+  else body = legs + torso + arm(-60, 140, -100, 260) + arm(60, 140, 100, 260) + head(0, -40);
+  const tag = label && c.name ? `<g transform="translate(0 -230)"><rect x="${-(c.name.length * 22 + 40) / 2}" y="-40" width="${c.name.length * 22 + 40}" height="64" rx="32" fill="${c.tag || "#8fe3b0"}" stroke="${INK}" stroke-width="6"/><text y="6" font-size="38" font-weight="800" fill="${INK}" text-anchor="middle" letter-spacing="2">${esc(c.name.toUpperCase())}</text></g>` : "";
+  return `<g transform="scale(1 ${breathe})">${body}</g>${tag}`;
+}
+
+// ───────── props ─────────
+const PROPS = {
+  laptop: (t) => `<path d="M-60 0 l20 -150 l90 -10 l-20 160z" fill="#cfd4ec" stroke="${INK}" stroke-width="6"/><rect x="-110" y="-4" width="170" height="14" rx="5" fill="#dfe2f2" stroke="${INK}" stroke-width="5"/>`,
+  coffee: (t) => `<rect x="-30" y="-70" width="60" height="70" rx="10" fill="#d8ccf4" stroke="${INK}" stroke-width="6"/><path d="M30 -54 q26 0 26 18 q0 18 -26 18" fill="none" stroke="${INK}" stroke-width="6"/><path d="M-10 -86 q-10 -20 0 -40 M10 -86 q-10 -20 0 -40" stroke="#bbb" stroke-width="5" fill="none" opacity="${0.5 + 0.4 * Math.sin(t * 3)}"/>`,
+  books: () => `<rect x="-70" y="-24" width="140" height="22" fill="#e8e8f2" stroke="${INK}" stroke-width="5"/><rect x="-62" y="-46" width="126" height="22" fill="#d1495b" stroke="${INK}" stroke-width="5"/>`,
+  lamp: (t) => `<circle cx="0" cy="0" r="160" fill="#ffe7a3" opacity=".25"/><path d="M-40 0 l60 -120 l-40 -60" stroke="${INK}" stroke-width="10" fill="none"/><path d="M-20 -200 l80 20 l-50 60z" fill="#2f6d74" stroke="${INK}" stroke-width="6"/><ellipse cx="-50" cy="2" rx="50" ry="10" fill="#2f6d74" stroke="${INK}" stroke-width="5"/>`,
+  phone: () => `<rect x="-36" y="-60" width="72" height="120" rx="12" fill="#222" stroke="${INK}" stroke-width="6"/><rect x="-28" y="-50" width="56" height="96" rx="6" fill="#7fd1ff"/>`,
+  clock: (t) => `<circle r="60" fill="#fff" stroke="${INK}" stroke-width="8"/><line x1="0" y1="0" x2="0" y2="-40" stroke="${INK}" stroke-width="7" transform="rotate(${t * 60})" stroke-linecap="round"/><line x1="0" y1="0" x2="26" y2="0" stroke="${INK}" stroke-width="7" transform="rotate(${t * 5})" stroke-linecap="round"/>`,
+  money: (t) => `<g transform="rotate(${Math.sin(t * 2) * 6})"><rect x="-80" y="-44" width="160" height="88" rx="10" fill="#9fd89a" stroke="${INK}" stroke-width="6"/><circle r="26" fill="#6fbf6a" stroke="${INK}" stroke-width="5"/><text y="12" font-size="34" font-weight="800" text-anchor="middle" fill="${INK}">Rp</text></g>`,
+  chart_up: (t) => `<rect x="-110" y="-110" width="220" height="200" rx="14" fill="#fff" stroke="${INK}" stroke-width="6"/><polyline points="-80,60 -30,20 10,36 80,-70" fill="none" stroke="#34c759" stroke-width="12" stroke-linecap="round" stroke-dasharray="300" stroke-dashoffset="${300 * (1 - ease(t % 3))}"/>`,
+  chart_down: (t) => `<rect x="-110" y="-110" width="220" height="200" rx="14" fill="#fff" stroke="${INK}" stroke-width="6"/><polyline points="-80,-70 -30,-30 10,-44 80,60" fill="none" stroke="#ff3b30" stroke-width="12" stroke-linecap="round" stroke-dasharray="300" stroke-dashoffset="${300 * (1 - ease(t % 3))}"/>`,
+  brain: (t) => `<g transform="scale(${1 + Math.sin(t * 3) * 0.04})"><path d="M-70 10 q-30 -70 30 -90 q30 -40 80 -10 q60 0 50 60 q30 50 -20 80 q-40 30 -80 0 q-70 10 -60 -40z" fill="#f6a5c0" stroke="${INK}" stroke-width="7"/><path d="M-30 -50 q20 20 0 40 M30 -40 q-20 30 10 60" stroke="${INK}" stroke-width="6" fill="none"/></g>`,
+  bulb: (t) => `<circle cy="-20" r="${90 + Math.sin(t * 5) * 6}" fill="#ffe066" opacity=".35"/><circle cy="-20" r="56" fill="#ffd43b" stroke="${INK}" stroke-width="7"/><rect x="-24" y="34" width="48" height="36" rx="6" fill="#adb5bd" stroke="${INK}" stroke-width="6"/>`,
+  calendar: () => { let s = `<rect x="-110" y="-100" width="220" height="200" rx="12" fill="#f1effa" stroke="${INK}" stroke-width="6"/><rect x="-110" y="-100" width="220" height="44" rx="12" fill="#d1495b"/>`; for (let i = 0; i < 12; i++) s += `<rect x="${-90 + (i % 4) * 48}" y="${-40 + Math.floor(i / 4) * 44}" width="34" height="30" rx="4" fill="#dcd8ee"/>`; return s + `<circle cx="22" cy="-26" r="26" fill="none" stroke="#e03131" stroke-width="6"/>`; },
+  plant: (t) => `<rect x="-44" y="-10" width="88" height="80" rx="10" fill="#c98b5a" stroke="${INK}" stroke-width="6"/><g transform="rotate(${Math.sin(t * 1.5) * 3})"><ellipse cx="-30" cy="-60" rx="26" ry="56" fill="#6aa65a" stroke="${INK}" stroke-width="5" transform="rotate(-25 -30 -60)"/><ellipse cx="30" cy="-60" rx="26" ry="56" fill="#7fbf6a" stroke="${INK}" stroke-width="5" transform="rotate(25 30 -60)"/></g>`,
+  trophy: (t) => `<g transform="translate(0 ${Math.sin(t * 4) * 6})"><path d="M-60 -90 h120 v40 q0 60 -60 70 q-60 -10 -60 -70z" fill="#ffd43b" stroke="${INK}" stroke-width="7"/><rect x="-14" y="20" width="28" height="40" fill="#f2b705" stroke="${INK}" stroke-width="6"/><rect x="-50" y="60" width="100" height="24" rx="6" fill="#8a5a3c" stroke="${INK}" stroke-width="6"/></g>`,
+  warning: (t) => `<g transform="scale(${1 + Math.max(0, Math.sin(t * 6)) * 0.06})"><path d="M0 -90 l90 160 h-180z" fill="#ffd43b" stroke="${INK}" stroke-width="8" stroke-linejoin="round"/><text y="50" font-size="110" font-weight="800" text-anchor="middle" fill="${INK}">!</text></g>`,
+};
+
+function desk(x, y, items, t) {
+  let s = `<rect x="${x - 300}" y="${y}" width="600" height="34" rx="8" fill="#b9814f" stroke="${INK}" stroke-width="7"/><rect x="${x - 280}" y="${y + 34}" width="560" height="150" fill="#9d6a3e" stroke="${INK}" stroke-width="7"/><path d="M${x - 270} ${y + 184} l0 120 M${x + 270} ${y + 184} l0 120" stroke="${INK}" stroke-width="12"/>`;
+  const slots = [-210, 160, 30, -90, 240];
+  (items || []).slice(0, 4).forEach((p, i) => { if (PROPS[p] && p !== "lamp") s += `<g transform="translate(${x + slots[i]} ${y})">${PROPS[p](t)}</g>`; });
+  if ((items || []).includes("lamp")) s += `<g transform="translate(${x - 250} ${y})">${PROPS.lamp(t)}</g>`;
+  return s;
+}
+
+// ───────── one panel (scene + characters + props) ─────────
+function panel(p, h, t, local, stepIdx) {
+  let s = bg(p.scene || "plain", h);
+  const chars = p.chars || [];
+  const floorY = h * 0.66;
+  const sitting = chars.some((c) => c.pose === "sit_desk");
+  chars.forEach((c, i) => {
+    const def = (c.id === "nors" || c.id === "host") ? NORS : (CHAR[c.id] || NORS);
+    const x = (c.x ?? (chars.length === 1 ? 0.5 : 0.28 + i * 0.44)) * W;
+    const enter = ease(local / 0.5);
+    const scale = (p.split ? 0.8 : 1) * (c.scale || 1);
+    const y = c.pose === "sit_desk" ? floorY - 120 * scale : floorY - 200 * scale;
+    s += `<g transform="translate(${x} ${y + (1 - enter) * 40}) scale(${scale})" opacity="${enter}">${character(def, c.pose || "stand", c.face || "neutral", t, i * 1.3 + stepIdx, c.label !== false)}</g>`;
+    if (c.pose === "sit_desk") s += `<g transform="translate(${x - 60 * scale} ${y + 40 * scale}) scale(${scale})">${desk(0, 120, p.props, t)}</g>`;
+  });
+  if (!sitting) {
+    const props = (p.props || []).filter((k) => PROPS[k]).slice(0, 3);
+    props.forEach((k, i) => {
+      const pop = back((local - 0.3 - i * 0.25) / 0.45);
+      const px = props.length === 1 ? W * (p.big && chars.length ? 0.72 : 0.5) : W * (0.22 + i * (0.56 / Math.max(1, props.length - 1)));
+      const py = p.big ? h * 0.47 : chars.length ? h * 0.22 : h * 0.4;
+      s += `<g transform="translate(${px} ${py}) scale(${pop * (p.split ? 0.7 : 1.1)})">${PROPS[k](t)}</g>`;
+    });
+  }
+  return s;
+}
+
+// ───────── overlays ─────────
+function card(c, local) {
+  const items = c.items || [];
+  const rowH = 86, top = 140, h = 150 + items.length * rowH;
+  const y = top - (1 - ease(local / 0.5)) * (h + 200);
+  let s = `<g transform="translate(40 ${y}) rotate(-0.6)"><rect x="0" y="0" width="${W - 80}" height="${h}" rx="18" fill="#fbfbf8" stroke="#d9d6cc" stroke-width="3"/><rect x="0" y="${h - 10}" width="${W - 80}" height="10" fill="#000" opacity=".06"/>`;
+  s += `<text x="50" y="86" font-size="52" font-weight="800" fill="${INK}">${esc(c.title)}</text>`;
+  if (c.subtitle) s += `<text x="${W - 130}" y="80" font-size="34" font-weight="600" fill="#666" text-anchor="end">${esc(c.subtitle)}</text>`;
+  s += `<line x1="50" y1="112" x2="${W - 130}" y2="112" stroke="${INK}" stroke-width="4"/>`;
+  items.forEach((it, i) => {
+    const appear = ease((local - 0.4 - i * 0.55) / 0.35);
+    if (appear <= 0) return;
+    const yy = 180 + i * rowH;
+    s += `<g opacity="${appear}" transform="translate(${(1 - appear) * 30} 0)"><text x="50" y="${yy}" font-size="42" font-weight="800" fill="${INK}">${i + 1}.</text><text x="110" y="${yy}" font-size="40" font-weight="600" fill="${INK}">${esc(it)}</text></g>`;
+    const mark = (c.check || []).includes(i) ? "check" : (c.cross || []).includes(i) ? "cross" : null;
+    const mp = back((local - 0.9 - i * 0.55) / 0.35);
+    if (mark && mp > 0) s += `<g transform="translate(${W - 160} ${yy - 14}) scale(${mp})"><circle r="30" fill="${mark === "check" ? "#2fb35a" : "#e5383b"}"/><path d="${mark === "check" ? "M-14 0 l9 10 l18 -20" : "M-12 -12 l24 24 M12 -12 l-24 24"}" stroke="#fff" stroke-width="8" fill="none" stroke-linecap="round"/></g>`;
+  });
+  return s + "</g>";
+}
+function big(b, local, cy = 560) {
+  const p = back(local / 0.5);
+  const len = [...b.text].length;
+  const fs = Math.min(132, Math.floor(760 / (len * 0.6)));
+  const subLen = b.sub ? [...b.sub].length : 0;
+  const w = Math.max(Math.min(940, len * fs * 0.62 + 120), Math.min(940, subLen * 22 + 100), 480);
+  const h = b.sub ? 300 : 220;
+  return `<g transform="translate(${W / 2} ${cy}) scale(${p})"><rect x="${-w / 2 + 6}" y="${-h / 2 + 16}" width="${w}" height="${h}" rx="36" fill="#000" opacity=".18"/><rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="36" fill="${b.color || "#ffd43b"}" fill-opacity=".93" stroke="${INK}" stroke-width="8"/><text y="${b.sub ? -12 : fs * 0.35}" font-size="${fs}" font-weight="800" text-anchor="middle" fill="${INK}">${esc(b.text)}</text>${b.sub ? `<text y="${h / 2 - 44}" font-size="40" font-weight="600" text-anchor="middle" fill="${INK}">${esc(b.sub)}</text>` : ""}</g>`;
+}
+
+// ───────── UI aesthetic (clean "explainer card" look) ─────────
+// Browser/folder window bar at the top of the sheet.
+function windowBar(w, local) {
+  const y = 70 - (1 - ease(local / 0.5)) * 120;
+  const title = esc(w.title || "Catatan"), user = esc(w.user || "");
+  return `<g transform="translate(40 ${y})"><rect width="${W - 80}" height="96" rx="24" fill="#fff" stroke="${INK}" stroke-width="5"/>`
+    + `<circle cx="52" cy="48" r="11" fill="#ff5f57" stroke="${INK}" stroke-width="3"/><circle cx="90" cy="48" r="11" fill="#febc2e" stroke="${INK}" stroke-width="3"/><circle cx="128" cy="48" r="11" fill="#28c840" stroke="${INK}" stroke-width="3"/>`
+    + `<text x="188" y="60" font-size="40" font-weight="800" fill="${INK}">📁 ${title}</text>`
+    + (user ? `<g transform="translate(${W - 320} 24)"><rect width="240" height="48" rx="24" fill="#eef0e6" stroke="${INK}" stroke-width="3"/><text x="120" y="33" font-size="30" font-weight="700" fill="${INK}" text-anchor="middle" font-family="DejaVu Sans Mono, monospace">${user}</text></g>` : "")
+    + `</g>`;
+}
+// The main UI card: a header chip, an accent chip, numbered rows, and pill tags.
+function uiCard(c, local) {
+  const rows = c.rows || [], tags = c.tags || [];
+  const rowH = 128, pad = 50;
+  const h = 150 + rows.length * rowH + (tags.length ? 150 : 0);
+  const y = 300 + (1 - ease(local / 0.5)) * 50, op = ease(local / 0.5);
+  let s = `<g transform="translate(60 ${y})" opacity="${op}"><rect x="8" y="14" width="${W - 120}" height="${h}" rx="40" fill="#000" opacity=".08"/><rect width="${W - 120}" height="${h}" rx="40" fill="#fdfdf8" fill-opacity=".9" stroke="${INK}" stroke-width="6"/>`;
+  // header chip (dark) + accent chip (right)
+  if (c.title) s += `<g transform="translate(${pad} ${pad})"><rect width="${c.title.length * 26 + 56}" height="66" rx="18" fill="${INK}"/><text x="28" y="46" font-size="34" font-weight="800" fill="#fff" font-family="DejaVu Sans Mono, monospace">${esc(c.title)}</text></g>`;
+  if (c.accent) s += `<g transform="translate(${W - 120 - pad - (c.accent.length * 22 + 70)} ${pad})"><rect width="${c.accent.length * 22 + 70}" height="66" rx="33" fill="#d7e8a6" stroke="${INK}" stroke-width="4"/><text x="${(c.accent.length * 22 + 70) / 2}" y="44" font-size="32" font-weight="700" fill="${INK}" text-anchor="middle">${esc(c.accent)} 🎬</text></g>`;
+  rows.forEach((r, i) => {
+    const appear = ease((local - 0.2 - i * 0.28) / 0.3);
+    if (appear <= 0) return;
+    const yy = 150 + i * rowH;
+    s += `<g opacity="${appear}" transform="translate(${(1 - appear) * 24} 0)">`;
+    s += `<circle cx="${pad + 44}" cy="${yy + 30}" r="40" fill="#f5e05a" stroke="${INK}" stroke-width="5"/><text x="${pad + 44}" y="${yy + 44}" font-size="42" font-weight="800" fill="${INK}" text-anchor="middle">${i + 1}</text>`;
+    s += `<text x="${pad + 118}" y="${yy + 24}" font-size="50" font-weight="800" fill="${INK}">${esc(r.title)}</text>`;
+    if (r.sub) s += `<text x="${pad + 118}" y="${yy + 80}" font-size="36" font-weight="400" fill="#555" font-family="DejaVu Sans Mono, monospace">${esc(r.sub)}</text>`;
+    if (i < rows.length - 1) s += `<line x1="${pad + 118}" y1="${yy + 118}" x2="${W - 120 - pad}" y2="${yy + 118}" stroke="#e6e6dc" stroke-width="3" stroke-dasharray="6 8"/>`;
+    s += `</g>`;
+  });
+  if (tags.length) {
+    const ty = 150 + rows.length * rowH + 20;
+    let tx = pad;
+    tags.forEach((t, i) => {
+      const pop = back((local - 0.3 - rows.length * 0.28 - i * 0.18) / 0.3);
+      if (pop <= 0) return;
+      const label = `${t.emoji ? t.emoji + " " : ""}${t.text}`, tw = label.length * 24 + 70;
+      s += `<g transform="translate(${tx + tw / 2} ${ty + 50}) scale(${pop})"><rect x="${-tw / 2}" y="-38" width="${tw}" height="76" rx="38" fill="${t.color || "#ffe08a"}" stroke="${INK}" stroke-width="5"/><text y="12" font-size="38" font-weight="800" fill="${INK}" text-anchor="middle">${esc(label)}</text></g>`;
+      tx += tw + 28;
+    });
+  }
+  return s + `</g>`;
+}
+// Side-by-side comparison as animated bars (e.g. "Estimasi 1 jam" vs "Catatan 3 jam").
+function compareCard(c, local) {
+  const items = (c.items || []).slice(0, 3), n = Math.max(1, items.length);
+  const maxV = Math.max(...items.map((i) => Number(i.value) || 0), 1);
+  const cw = W - 120, ch = 1040, pad = 50;
+  const y = 260 + (1 - ease(local / 0.5)) * 50, op = ease(local / 0.5);
+  const base = ch - 260, maxH = 470, bw = n === 3 ? 230 : 270, gap = n === 3 ? 60 : 130;
+  const startX = (cw - (n * bw + (n - 1) * gap)) / 2;
+  let s = `<g transform="translate(60 ${y})" opacity="${op}"><rect x="8" y="14" width="${cw}" height="${ch}" rx="40" fill="#000" opacity=".08"/><rect width="${cw}" height="${ch}" rx="40" fill="#fdfdf8" fill-opacity=".92" stroke="${INK}" stroke-width="6"/>`;
+  if (c.title) s += `<g transform="translate(${pad} ${pad})"><rect width="${c.title.length * 26 + 56}" height="66" rx="18" fill="${INK}"/><text x="28" y="46" font-size="34" font-weight="800" fill="#fff" font-family="DejaVu Sans Mono, monospace">${esc(c.title)}</text></g>`;
+  if (c.accent) s += `<g transform="translate(${cw - pad - (c.accent.length * 22 + 70)} ${pad})"><rect width="${c.accent.length * 22 + 70}" height="66" rx="33" fill="#d7e8a6" stroke="${INK}" stroke-width="4"/><text x="${(c.accent.length * 22 + 70) / 2}" y="44" font-size="32" font-weight="700" fill="${INK}" text-anchor="middle">${esc(c.accent)}</text></g>`;
+  s += `<line x1="${pad}" y1="${base}" x2="${cw - pad}" y2="${base}" stroke="${INK}" stroke-width="6" stroke-linecap="round"/>`;
+  items.forEach((it, i) => {
+    const grow = ease((local - 0.35 - i * 0.5) / 0.7), v = Number(it.value) || 0;
+    const h = Math.max(6, (v / maxV) * maxH * grow), x = startX + i * (bw + gap);
+    const col = it.color || ["#8fe3b0", "#ff8a80", "#ffd43b"][i];
+    s += `<rect x="${x}" y="${base - h}" width="${bw}" height="${h}" rx="26" fill="${col}" stroke="${INK}" stroke-width="7"/>`;
+    if (grow > 0.3) s += `<text x="${x + bw / 2}" y="${base - h - 22}" font-size="76" font-weight="800" fill="${INK}" text-anchor="middle" opacity="${Math.min(1, grow * 1.4)}">${esc(it.value)}<tspan font-size="42" font-weight="700"> ${esc(it.unit || "")}</tspan></text>`;
+    s += `<text x="${x + bw / 2}" y="${base + 58}" font-size="42" font-weight="800" fill="${INK}" text-anchor="middle">${esc(it.label)}</text>`;
+    if (it.sub) s += `<text x="${x + bw / 2}" y="${base + 108}" font-size="32" font-weight="400" fill="#555" text-anchor="middle" font-family="DejaVu Sans Mono, monospace">${esc(it.sub)}</text>`;
+  });
+  if (c.note) { const pop = back((local - 0.35 - n * 0.5 - 0.3) / 0.4); if (pop > 0) s += `<g transform="translate(${cw / 2} ${base + 190}) scale(${pop})"><rect x="-300" y="-40" width="600" height="80" rx="40" fill="#ffe08a" stroke="${INK}" stroke-width="5"/><text y="14" font-size="40" font-weight="800" fill="${INK}" text-anchor="middle">${esc(c.note)}</text></g>`; }
+  return s + `</g>`;
+}
+// Floating sticker avatar (head only, with soft shadow) bottom-right.
+function sticker(c, t) {
+  const def = (c === "nors" || c === "host") ? NORS : (CHAR[c] || NORS);
+  const bob = Math.sin(t * 2) * 10;
+  const covered = def.cap || def.beanie;
+  const inner = `${def.hair === "long" ? hair(def) : ""}<circle r="104" fill="${def.skin || "#ffe3c2"}" stroke="${INK}" stroke-width="8"/>${face(def.face || "smirk", t, 7, def.anime)}${covered ? accessory(def) : (def.hair === "long" ? "" : hair(def)) + (def.glasses ? accessory({ glasses: true }) : "")}`;
+  return `<g transform="translate(${W - 230} ${1180 + bob})"><ellipse cx="0" cy="190" rx="110" ry="24" fill="#000" opacity=".12"/>`
+    + `<g transform="scale(1.35)"><circle r="118" fill="#fff" stroke="${INK}" stroke-width="14"/><g transform="scale(0.86)">${inner}</g></g></g>`;
+}
+// NORS mascot: the brand host in every video — olive cap with an "N" badge,
+// round glasses, friendly round face. Reserved character id "nors".
+const NORS = { name: "Nara", skin: "#ffe0bf", hair: "spiky", hairColor: "#d7dbe2", streak: "#4cd964", shirt: "#2f4a34", anime: true, chestN: true, face: "smirk", tag: "#8fe3b0" };
+
+// ───────── UI v2: compact dark glass, no thick outlines (overrides the cartoon cards above) ─────────
+const ACC = "#34d399", GLASS = "#0f1420", MUTED = "#aeb7c4";
+const accentOf = (c) => ({ "#ff8a80": "#fb7185", "#ffd43b": "#fbbf24", "#8fe3b0": "#34d399", "#f5e05a": "#fbbf24", "#ffd0b0": "#fb923c" }[c] || c || ACC);
+let BGHREF = null, BGG = 0;
+let LIGHT = 0; // 1 = paper theme (light), 2 = paper theme (dark)
+function glass(x, y, w, h, r = 30) {
+  if (LIGHT) {
+    // Paper theme card: solid fill, thick ink outline, hard offset shadow.
+    const fill = LIGHT === 1 ? "#ffffff" : "#18181b", line = LIGHT === 1 ? "#0f172a" : "#000000";
+    return `<rect x="${x + 10}" y="${y + 12}" width="${w}" height="${h}" rx="${r}" fill="${line}"/><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" stroke="${line}" stroke-width="5"/>`;
+  }
+  // frosted glass: the background, blurred, shows through the card
+  let frost = "";
+  if (BGHREF) { const id = `fg${++BGG}`; frost = `<clipPath id="${id}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}"/></clipPath><g clip-path="url(#${id})"><g transform="translate(${-GX} ${-GY})"><image href="${BGHREF}" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice" filter="url(#blur)"/></g></g>`; }
+  return frost + `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${GLASS}" fill-opacity=".74" filter="url(#soft)"/><rect x="${x + 1}" y="${y + 1}" width="${w - 2}" height="${h - 2}" rx="${r - 1}" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="2"/>`;
+}
+const tw = (str, fs, k = 0.58) => [...String(str)].length * fs * k;
+let GX = 0, GY = 0;
+function enter(local, x, y) { const a = ease(local / 0.45); GX = x; GY = y + (1 - a) * 26; return { a, tr: `translate(${x} ${y + (1 - a) * 26})` }; }
+
+function big(b, local, cy = 470) {
+  const acc = accentOf(b.color), len = [...b.text].length;
+  const fs = Math.min(104, Math.floor(760 / (len * 0.62)));
+  const w = Math.min(900, Math.max(460, tw(b.text, fs, 0.62) + 120, b.sub ? tw(b.sub, 32, 0.52) + 120 : 0)), h = b.sub ? 214 : 156;
+  const { a, tr } = enter(local, W / 2 - w / 2, cy - h / 2);
+  return `<g transform="${tr}" opacity="${a}">${glass(0, 0, w, h)}<rect x="0" y="28" width="8" height="${h - 56}" rx="4" fill="${acc}"/>`
+    + `<text x="${w / 2}" y="${b.sub ? 108 : 104}" font-size="${fs}" font-weight="800" fill="#fff" text-anchor="middle" letter-spacing="1">${esc(b.text)}</text>`
+    + (b.sub ? `<text x="${w / 2}" y="168" font-size="32" font-weight="600" fill="${MUTED}" text-anchor="middle">${esc(b.sub)}</text>` : "") + `</g>`;
+}
+
+function windowBar(w0, local) {
+  const title = String(w0.title || ""), user = String(w0.user || "");
+  const w = Math.min(980, 150 + tw(title, 30) + (user ? tw(user, 24) + 60 : 0)), a = ease(local / 0.4);
+  GX = 50; GY = 74;
+  return `<g transform="translate(50 74)" opacity="${a}">${glass(0, 0, w, 64, 22)}`
+    + [0, 1, 2].map((k) => `<circle cx="${32 + k * 24}" cy="32" r="7" fill="${["#ff5f57", "#febc2e", "#28c840"][k]}"/>`).join("")
+    + `<text x="118" y="42" font-size="30" font-weight="700" fill="#fff">${esc(title)}</text>`
+    + (user ? `<text x="${w - 28}" y="41" font-size="24" font-weight="600" fill="${MUTED}" text-anchor="end">${esc(user)}</text>` : "") + `</g>`;
+}
+
+function uiCard(c, local) {
+  const rows = (c.rows || []).slice(0, 4), tags = (c.tags || []).slice(0, 3);
+  const w = 880, x = (W - w) / 2, rowH = 102, head = 84, h = head + rows.length * rowH + (tags.length ? 84 : 18);
+  const { a, tr } = enter(local, x, 300);
+  let s = `<g transform="${tr}" opacity="${a}">${glass(0, 0, w, h)}`;
+  if (c.title) s += `<text x="44" y="58" font-size="24" font-weight="800" fill="${ACC}" letter-spacing="3">${esc(String(c.title).toUpperCase())}</text>`;
+  if (c.accent) s += `<text x="${w - 44}" y="58" font-size="24" font-weight="600" fill="${MUTED}" text-anchor="end">${esc(c.accent)}</text>`;
+  s += `<rect x="44" y="${head - 4}" width="${w - 88}" height="1.5" fill="#fff" opacity=".12"/>`;
+  rows.forEach((r, i) => {
+    const ap = ease((local - 0.15 - i * 0.22) / 0.3); if (ap <= 0) return;
+    const y = head + i * rowH + 20;
+    s += `<g opacity="${ap}" transform="translate(${(1 - ap) * 18} 0)"><circle cx="68" cy="${y + 30}" r="24" fill="${ACC}"/><text x="68" y="${y + 40}" font-size="26" font-weight="800" fill="#06281c" text-anchor="middle">${i + 1}</text>`
+      + `<text x="114" y="${y + (r.sub ? 26 : 42)}" font-size="38" font-weight="700" fill="#fff">${esc(r.title)}</text>`
+      + (r.sub ? `<text x="114" y="${y + 66}" font-size="27" font-weight="500" fill="${MUTED}">${esc(r.sub)}</text>` : "") + `</g>`;
+  });
+  let px = 44;
+  tags.forEach((t, i) => {
+    const ap = ease((local - 0.25 - rows.length * 0.22 - i * 0.15) / 0.3); if (ap <= 0) return;
+    const label = `${t.emoji ? t.emoji + " " : ""}${t.text}`, pw = tw(label, 26, 0.6) + 44;
+    s += `<g opacity="${ap}"><rect x="${px}" y="${h - 70}" width="${pw}" height="48" rx="24" fill="${accentOf(t.color)}" fill-opacity=".18" stroke="${accentOf(t.color)}" stroke-opacity=".55" stroke-width="2"/><text x="${px + pw / 2}" y="${h - 37}" font-size="26" font-weight="700" fill="#fff" text-anchor="middle">${esc(label)}</text></g>`;
+    px += pw + 14;
+  });
+  return s + `</g>`;
+}
+
+function compareCard(c, local) {
+  const items = (c.items || []).slice(0, 3), n = Math.max(1, items.length);
+  const maxV = Math.max(...items.map((i) => Number(i.value) || 0), 1);
+  const w = 880, x = (W - w) / 2, h = 620 + (c.note ? 60 : 0), base = 470, maxH = 300, bw = n === 3 ? 170 : 200, gap = n === 3 ? 70 : 140;
+  const startX = (w - (n * bw + (n - 1) * gap)) / 2;
+  const { a, tr } = enter(local, x, 280);
+  let s = `<g transform="${tr}" opacity="${a}">${glass(0, 0, w, h)}`;
+  if (c.title) s += `<text x="44" y="58" font-size="24" font-weight="800" fill="${ACC}" letter-spacing="3">${esc(String(c.title).toUpperCase())}</text>`;
+  if (c.accent) s += `<text x="${w - 44}" y="58" font-size="24" font-weight="600" fill="${MUTED}" text-anchor="end">${esc(c.accent)}</text>`;
+  s += `<rect x="44" y="${base}" width="${w - 88}" height="2" fill="#fff" opacity=".18"/>`;
+  items.forEach((it, i) => {
+    const g = ease((local - 0.25 - i * 0.35) / 0.6), v = Number(it.value) || 0, col = accentOf(it.color || ["#8fe3b0", "#ff8a80", "#ffd43b"][i]);
+    const bh = Math.max(4, (v / maxV) * maxH * g), bx = startX + i * (bw + gap);
+    s += `<rect x="${bx}" y="${base - bh}" width="${bw}" height="${bh}" rx="16" fill="${col}"/>`;
+    if (g > 0.3) s += `<text x="${bx + bw / 2}" y="${base - bh - 18}" font-size="56" font-weight="800" fill="#fff" text-anchor="middle" opacity="${Math.min(1, g * 1.4)}">${esc(it.value)}<tspan font-size="30" font-weight="600" fill="${MUTED}"> ${esc(it.unit || "")}</tspan></text>`;
+    s += `<text x="${bx + bw / 2}" y="${base + 48}" font-size="30" font-weight="700" fill="#fff" text-anchor="middle">${esc(it.label)}</text>`;
+    if (it.sub) s += `<text x="${bx + bw / 2}" y="${base + 86}" font-size="24" font-weight="500" fill="${MUTED}" text-anchor="middle">${esc(it.sub)}</text>`;
+  });
+  if (c.note) { const ap = ease((local - 0.4 - n * 0.35) / 0.35); if (ap > 0) { const nw = tw(c.note, 28, 0.58) + 56; s += `<g opacity="${ap}"><rect x="${(w - nw) / 2}" y="${h - 76}" width="${nw}" height="50" rx="25" fill="${ACC}" fill-opacity=".16" stroke="${ACC}" stroke-opacity=".6" stroke-width="2"/><text x="${w / 2}" y="${h - 42}" font-size="28" font-weight="700" fill="#fff" text-anchor="middle">${esc(c.note)}</text></g>`; } }
+  return s + `</g>`;
+}
+
+// Flow diagram: steps in boxes joined by arrows, drawn one after another.
+function flowCard(c, local) {
+  const steps = (c.steps || []).slice(0, 4), n = steps.length, w = 880, x = (W - w) / 2, h = 150 + n * 118 - 30;
+  const { a, tr } = enter(local, x, 300);
+  let s = `<g transform="${tr}" opacity="${a}">${glass(0, 0, w, h)}`;
+  if (c.title) s += `<text x="44" y="58" font-size="24" font-weight="800" fill="${ACC}" letter-spacing="3">${esc(String(c.title).toUpperCase())}</text>`;
+  if (c.accent) s += `<text x="${w - 44}" y="58" font-size="24" font-weight="600" fill="${MUTED}" text-anchor="end">${esc(c.accent)}</text>`;
+  steps.forEach((st, i) => {
+    const ap = ease((local - 0.2 - i * 0.35) / 0.3); if (ap <= 0) return;
+    const y = 96 + i * 118, bw = 560, bx = (w - bw) / 2, col = st.bad ? "#fb7185" : ACC;
+    s += `<g opacity="${ap}" transform="translate(0 ${(1 - ap) * 14})"><rect x="${bx}" y="${y}" width="${bw}" height="80" rx="20" fill="${col}" fill-opacity=".16" stroke="${col}" stroke-opacity=".7" stroke-width="2"/><text x="${w / 2}" y="${y + 51}" font-size="34" font-weight="700" fill="#fff" text-anchor="middle">${esc(st.text)}</text></g>`;
+    if (i < n - 1) { const ar = ease((local - 0.4 - i * 0.35) / 0.25); if (ar > 0) s += `<path d="M${w / 2} ${y + 84} L${w / 2} ${y + 84 + 30 * ar}" stroke="${MUTED}" stroke-width="4" stroke-linecap="round"/><path d="M${w / 2 - 10} ${y + 104} L${w / 2} ${y + 116} L${w / 2 + 10} ${y + 104}" fill="none" stroke="${MUTED}" stroke-width="4" stroke-linecap="round" opacity="${ar}"/>`; }
+  });
+  return s + `</g>`;
+}
+// Clock whose hands race: time slipping away.
+function clockCard(c, local) {
+  const r = 150, cx = W / 2, cy = 560, a = ease(local / 0.4), sp = (c.speed || 6), bw = Math.max(2 * r + 80, c.label ? tw(c.label, 34, 0.58) + 80 : 0);
+  const m = local * sp * 360, hr = local * sp * 30 + 300;
+  let s = `<g opacity="${a}">`; GX = cx - bw / 2; GY = cy - r - 40;
+  s += `<g transform="translate(${cx - bw / 2} ${cy - r - 40})">${glass(0, 0, bw, 2 * r + 80 + (c.label ? 70 : 0), 40)}</g>`;
+  s += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#fff" stroke-opacity=".25" stroke-width="6"/>`;
+  for (let k = 0; k < 12; k++) { const t = k * Math.PI / 6; s += `<line x1="${cx + Math.sin(t) * (r - 16)}" y1="${cy - Math.cos(t) * (r - 16)}" x2="${cx + Math.sin(t) * (r - 30)}" y2="${cy - Math.cos(t) * (r - 30)}" stroke="#fff" stroke-opacity=".6" stroke-width="5" stroke-linecap="round"/>`; }
+  s += `<line x1="${cx}" y1="${cy}" x2="${cx}" y2="${cy - r * 0.55}" stroke="#fff" stroke-width="10" stroke-linecap="round" transform="rotate(${hr} ${cx} ${cy})"/><line x1="${cx}" y1="${cy}" x2="${cx}" y2="${cy - r * 0.82}" stroke="${ACC}" stroke-width="6" stroke-linecap="round" transform="rotate(${m} ${cx} ${cy})"/><circle cx="${cx}" cy="${cy}" r="10" fill="#fff"/>`;
+  if (c.label) s += `<text x="${cx}" y="${cy + r + 68}" font-size="34" font-weight="700" fill="#fff" text-anchor="middle">${esc(c.label)}</text>`;
+  return s + `</g>`;
+}
+// Social "save" button that pops in and gets tapped.
+function saveCard(c, local) {
+  const p = back((local - 0.3) / 0.45), tap = local > 1.4 ? Math.min(1, (local - 1.4) / 0.25) : 0, cx = W / 2, cy = 1120;
+  if (p <= 0) return "";
+  const sc = 1.5 * p * (1 + 0.06 * Math.sin(local * 6)) * (1 - 0.08 * Math.sin(Math.min(1, tap) * Math.PI));
+  const col = tap > 0.5 ? "#fbbf24" : "#fff";
+  return `<g transform="translate(${cx} ${cy}) scale(${sc})"><circle r="92" fill="${GLASS}" fill-opacity=".78" filter="url(#soft)"/><path d="M-30 -42 h60 a8 8 0 0 1 8 8 v78 l-38 -26 l-38 26 v-78 a8 8 0 0 1 8 -8z" fill="${tap > 0.5 ? col : "none"}" stroke="${col}" stroke-width="8" stroke-linejoin="round"/><text y="150" font-size="36" font-weight="800" fill="#fff" text-anchor="middle">${esc(c.text || "Simpan")}</text></g>`;
+}
+
+// Timeline: the plan bar, then the real duration overruns it (red).
+function timelineCard(c, local) {
+  const w = 880, x = (W - w) / 2, h = 330, { a, tr } = enter(local, x, 300);
+  const plan = c.plan || 1, real = c.real || 3, max = Math.max(plan, real), L = 70, R = w - 70, sc = (R - L) / max;
+  const g1 = ease((local - 0.25) / 0.6), g2 = ease((local - 0.9) / 1.1);
+  let s = `<g transform="${tr}" opacity="${a}">${glass(0, 0, w, h)}`;
+  if (c.title) s += `<text x="44" y="58" font-size="24" font-weight="800" fill="${ACC}" letter-spacing="3">${esc(String(c.title).toUpperCase())}</text>`;
+  for (let k = 0; k <= max; k++) s += `<line x1="${L + k * sc}" y1="96" x2="${L + k * sc}" y2="276" stroke="#fff" stroke-opacity=".1" stroke-width="2"/><text x="${L + k * sc}" y="306" font-size="24" fill="${MUTED}" text-anchor="middle">${k} jam</text>`;
+  s += `<text x="${L}" y="120" font-size="26" font-weight="700" fill="#fff">${esc(c.planLabel || "Rencana")}</text><rect x="${L}" y="134" width="${plan * sc * g1}" height="40" rx="12" fill="${ACC}"/>`;
+  if (g2 > 0) {
+    const rw = real * sc * g2, over = Math.max(0, rw - plan * sc);
+    s += `<text x="${L}" y="216" font-size="26" font-weight="700" fill="#fff">${esc(c.realLabel || "Kenyataan")}</text><rect x="${L}" y="230" width="${Math.min(rw, plan * sc)}" height="40" rx="12" fill="${ACC}" fill-opacity=".55"/>`;
+    if (over > 0) s += `<rect x="${L + plan * sc}" y="230" width="${over}" height="40" rx="12" fill="#fb7185"/><text x="${L + plan * sc + over / 2}" y="258" font-size="24" font-weight="800" fill="#fff" text-anchor="middle">+${Math.round((real - plan) * g2 * 10) / 10} jam</text>`;
+  }
+  return s + `</g>`;
+}
+// Notebook: duration log rows fill in one by one.
+function notebookCard(c, local) {
+  const rows = (c.rows || []).slice(0, 4), w = 880, x = (W - w) / 2, h = 110 + rows.length * 86, { a, tr } = enter(local, x, 300);
+  let s = `<g transform="${tr}" opacity="${a}">${glass(0, 0, w, h)}`;
+  if (c.title) s += `<text x="44" y="58" font-size="24" font-weight="800" fill="${ACC}" letter-spacing="3">📓 ${esc(String(c.title).toUpperCase())}</text>`;
+  rows.forEach((r, i) => {
+    const ap = ease((local - 0.3 - i * 0.45) / 0.35); if (ap <= 0) return;
+    const y = 90 + i * 86, typed = String(r.value).slice(0, Math.ceil(String(r.value).length * Math.min(1, ap * 1.4)));
+    s += `<g opacity="${ap}"><line x1="44" y1="${y + 62}" x2="${w - 44}" y2="${y + 62}" stroke="#fff" stroke-opacity=".12" stroke-width="2"/><text x="56" y="${y + 44}" font-size="32" font-weight="600" fill="#fff">${esc(r.task)}</text><text x="${w - 56}" y="${y + 44}" font-size="32" font-weight="800" fill="${r.over ? "#fb7185" : ACC}" text-anchor="end" font-family="DejaVu Sans Mono, monospace">${esc(typed)}</text></g>`;
+  });
+  return s + `</g>`;
+}
+
+
+// Schematic: an engineering diagram. Component icons appear one by one, then
+// links draw in with energy/data flowing along them (moving dashes + dot).
+const ICONS = {
+  motor: `<circle r="15" fill="none" stroke="currentColor" stroke-width="4"/><text y="7" font-size="18" font-weight="800" text-anchor="middle" fill="currentColor">M</text>`,
+  wheel: `<circle r="17" fill="none" stroke="currentColor" stroke-width="4"/><circle r="4" fill="currentColor"/><path d="M0 -17V17M-17 0H17M-12 -12L12 12M12 -12L-12 12" stroke="currentColor" stroke-width="2.5"/>`,
+  battery: `<rect x="-18" y="-11" width="32" height="22" rx="4" fill="none" stroke="currentColor" stroke-width="4"/><rect x="15" y="-5" width="5" height="10" rx="1.5" fill="currentColor"/><rect x="-13" y="-6" width="14" height="12" rx="2" fill="currentColor"/>`,
+  line: `<path d="M-18 -14L0 -18L18 -14M0 -18V18M-10 18H10M-14 -2H14" stroke="currentColor" stroke-width="3.5" fill="none" stroke-linecap="round"/>`,
+  tower: `<path d="M-14 18L-4 -18H4L14 18M-9 0H9M-11 9H11M-16 -10H16" stroke="currentColor" stroke-width="3.5" fill="none" stroke-linejoin="round"/>`,
+  resistor: `<path d="M-20 0H-12L-8 -9L-2 9L4 -9L10 9L13 0H20" stroke="currentColor" stroke-width="4" fill="none" stroke-linejoin="round"/>`,
+  heat: `<path d="M-9 14C-15 4 -3 0 -8 -14M1 14C-5 4 7 0 2 -14M11 14C5 4 17 0 12 -14" stroke="currentColor" stroke-width="3.5" fill="none" stroke-linecap="round"/>`,
+  switch: `<circle cx="-14" cy="6" r="4" fill="currentColor"/><circle cx="14" cy="6" r="4" fill="currentColor"/><path d="M-14 6L12 -10" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>`,
+  breaker: `<rect x="-14" y="-16" width="28" height="32" rx="5" fill="none" stroke="currentColor" stroke-width="4"/><rect x="-5" y="-9" width="10" height="12" rx="2" fill="currentColor"/>`,
+  substation: `<rect x="-18" y="-6" width="36" height="22" rx="3" fill="none" stroke="currentColor" stroke-width="4"/><path d="M-10 -6V-16M0 -6V-18M10 -6V-16" stroke="currentColor" stroke-width="3.5"/><path d="M-3 0L-6 8H0L-3 14" stroke="currentColor" stroke-width="2.5" fill="none"/>`,
+  house: `<path d="M-18 2L0 -15L18 2M-12 -2V16H12V-2" stroke="currentColor" stroke-width="4" fill="none" stroke-linejoin="round"/>`,
+  factory: `<path d="M-18 16V-4L-6 4V-4L6 4V-14H14V16Z" stroke="currentColor" stroke-width="3.5" fill="none" stroke-linejoin="round"/>`,
+  plant: `<path d="M-16 16V-2H-4V-16H4V-2H16V16Z" stroke="currentColor" stroke-width="3.5" fill="none"/><path d="M-6 -16C-6 -22 2 -22 2 -26" stroke="currentColor" stroke-width="3" fill="none"/>`,
+  sun: `<circle r="8" fill="currentColor"/><path d="M0 -18V-13M0 13V18M-18 0H-13M13 0H18M-13 -13L-9 -9M9 9L13 13M13 -13L9 -9M-9 9L-13 13" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>`,
+  bulb: `<path d="M-9 6C-15 -1 -12 -16 0 -16C12 -16 15 -1 9 6V11H-9Z" stroke="currentColor" stroke-width="3.5" fill="none"/><path d="M-6 16H6" stroke="currentColor" stroke-width="3.5"/>`,
+  plug: `<path d="M-8 -18V-8M8 -18V-8M-14 -8H14V2C14 10 6 14 0 14C-6 14 -14 10 -14 2ZM0 14V20" stroke="currentColor" stroke-width="3.5" fill="none" stroke-linejoin="round"/>`,
+  train: `<rect x="-16" y="-16" width="32" height="26" rx="6" fill="none" stroke="currentColor" stroke-width="4"/><path d="M-16 -2H16M-9 18L-12 14M9 18L12 14" stroke="currentColor" stroke-width="3.5"/><circle cx="-8" cy="5" r="2.5" fill="currentColor"/><circle cx="8" cy="5" r="2.5" fill="currentColor"/>`,
+  car: `<path d="M-18 6V-2L-12 -12H12L18 -2V6Z" stroke="currentColor" stroke-width="3.5" fill="none" stroke-linejoin="round"/><circle cx="-10" cy="9" r="5" fill="currentColor"/><circle cx="10" cy="9" r="5" fill="currentColor"/>`,
+  engine: `<rect x="-14" y="-10" width="24" height="20" rx="3" fill="none" stroke="currentColor" stroke-width="4"/><path d="M-6 -10V-16H2V-10M10 -4H17V4H10M-14 0H-19" stroke="currentColor" stroke-width="3.5" fill="none"/>`,
+  gear: `<circle r="9" fill="none" stroke="currentColor" stroke-width="4"/><path d="M0 -18V-12M0 12V18M-18 0H-12M12 0H18M-13 -13L-9 -9M9 9L13 13M13 -13L9 -9M-9 9L-13 13" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>`,
+  fan: `<circle r="3" fill="currentColor"/><path d="M0 0C-4 -16 8 -18 6 -6M0 0C16 -4 18 8 6 6M0 0C4 16 -8 18 -6 6M0 0C-16 4 -18 -8 -6 -6" fill="currentColor"/>`,
+  water: `<path d="M0 -18C-10 -4 -13 2 -13 7A13 13 0 0 0 13 7C13 2 10 -4 0 -18Z" fill="currentColor"/>`,
+  pump: `<circle r="13" fill="none" stroke="currentColor" stroke-width="4"/><path d="M0 -13H18V-7M-6 4L0 -5L6 4" stroke="currentColor" stroke-width="3.5" fill="none"/>`,
+  fire: `<path d="M0 18C-12 18 -15 6 -8 -4C-6 2 -3 3 -2 2C-4 -6 0 -14 6 -18C5 -10 14 -6 13 6C12 14 6 18 0 18Z" fill="currentColor"/>`,
+  phone: `<rect x="-11" y="-18" width="22" height="36" rx="5" fill="none" stroke="currentColor" stroke-width="4"/><circle cy="12" r="2.5" fill="currentColor"/>`,
+  laptop: `<rect x="-15" y="-14" width="30" height="20" rx="3" fill="none" stroke="currentColor" stroke-width="4"/><path d="M-20 12H20" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>`,
+  server: `<rect x="-15" y="-17" width="30" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="3.5"/><rect x="-15" y="3" width="30" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="3.5"/><circle cx="-8" cy="-10" r="2.5" fill="currentColor"/><circle cx="-8" cy="10" r="2.5" fill="currentColor"/>`,
+  cloud: `<path d="M-12 12H12A9 9 0 0 0 10 -6A12 12 0 0 0 -12 -3A8 8 0 0 0 -12 12Z" stroke="currentColor" stroke-width="3.5" fill="none"/>`,
+  wifi: `<path d="M-18 -4A26 26 0 0 1 18 -4M-11 4A16 16 0 0 1 11 4M-4 11A6 6 0 0 1 4 11" stroke="currentColor" stroke-width="3.5" fill="none" stroke-linecap="round"/><circle cy="16" r="3" fill="currentColor"/>`,
+  antenna: `<path d="M0 -6V18M-8 18H8M-10 -14A14 14 0 0 0 10 -14M-16 -20A22 22 0 0 0 16 -20" stroke="currentColor" stroke-width="3.5" fill="none" stroke-linecap="round"/><circle cy="-6" r="4" fill="currentColor"/>`,
+  satellite: `<rect x="-5" y="-5" width="10" height="10" fill="currentColor"/><rect x="-19" y="-4" width="11" height="8" fill="none" stroke="currentColor" stroke-width="3"/><rect x="8" y="-4" width="11" height="8" fill="none" stroke="currentColor" stroke-width="3"/>`,
+  chip: `<rect x="-11" y="-11" width="22" height="22" rx="3" fill="none" stroke="currentColor" stroke-width="4"/><path d="M-5 -11V-17M5 -11V-17M-5 11V17M5 11V17M-11 -5H-17M-11 5H-17M11 -5H17M11 5H17" stroke="currentColor" stroke-width="3"/>`,
+  sensor: `<circle r="5" fill="currentColor"/><path d="M-11 -11A16 16 0 0 0 -11 11M11 -11A16 16 0 0 1 11 11" stroke="currentColor" stroke-width="3.5" fill="none" stroke-linecap="round"/>`,
+  magnet: `<path d="M-12 -16V2A12 12 0 0 0 12 2V-16H5V2A5 5 0 0 1 -5 2V-16Z" stroke="currentColor" stroke-width="3.5" fill="none"/>`,
+  plane: `<path d="M0 -18V16M-18 2L0 -6L18 2M-7 16H7" stroke="currentColor" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`,
+  rocket: `<path d="M0 -19C8 -10 8 4 5 10H-5C-8 4 -8 -10 0 -19ZM-5 10L-10 16M5 10L10 16" stroke="currentColor" stroke-width="3.5" fill="none" stroke-linejoin="round"/><circle cy="-4" r="3" fill="currentColor"/>`,
+  building: `<rect x="-12" y="-18" width="24" height="36" fill="none" stroke="currentColor" stroke-width="4"/><path d="M-6 -10H-2M2 -10H6M-6 -2H-2M2 -2H6M-6 6H-2M2 6H6" stroke="currentColor" stroke-width="3"/>`,
+  bridge: `<path d="M-20 8H20M-20 8C-10 -12 10 -12 20 8M-10 8V-1M0 8V-4M10 8V-1" stroke="currentColor" stroke-width="3.5" fill="none"/>`,
+  person: `<circle cy="-9" r="7" fill="currentColor"/><path d="M-13 17C-13 6 13 6 13 17" fill="currentColor"/>`,
+  thermo: `<path d="M-4 6V-14A4 4 0 0 1 4 -14V6A8 8 0 1 1 -4 6Z" stroke="currentColor" stroke-width="3.5" fill="none"/><circle cy="11" r="4" fill="currentColor"/>`,
+  warning: `<path d="M0 -17L18 15H-18Z" stroke="currentColor" stroke-width="3.5" fill="none" stroke-linejoin="round"/><path d="M0 -5V5" stroke="currentColor" stroke-width="3.5"/><circle cy="10" r="2.2" fill="currentColor"/>`,
+  dot: `<circle r="10" fill="currentColor"/>`,
+};
+function schematicCard(c, local) {
+  const nodes = (c.nodes || []).slice(0, 7), links = (c.links || []).slice(0, 8);
+  const w = 960, h = 1060, x = (W - w) / 2, { a, tr } = enter(local, x, 250);
+  const PX = 110, PY = 210, IW = w - 2 * PX, IH = h - PY - 190;
+  // Spread nodes so circles, labels and arrows never collide (min gap ~270 px).
+  const pts = nodes.map((n) => [PX + Math.max(0, Math.min(1, Number(n.x ?? 0.5))) * IW, PY + Math.max(0, Math.min(1, Number(n.y ?? 0.5))) * IH]);
+  for (let it = 0; it < 80; it++) for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+    const dx = pts[j][0] - pts[i][0], dy = pts[j][1] - pts[i][1], d = Math.hypot(dx, dy) || 1, need = 270;
+    if (d < need) { const k = (need - d) / 2 / d; pts[i][0] -= dx * k; pts[i][1] -= dy * k; pts[j][0] += dx * k; pts[j][1] += dy * k; }
+    for (const q of [pts[i], pts[j]]) { q[0] = Math.max(PX, Math.min(PX + IW, q[0])); q[1] = Math.max(PY, Math.min(PY + IH, q[1])); }
+  }
+  const pos = Object.fromEntries(nodes.map((n, i) => [n.id ?? String(i), pts[i]]));
+  const nodeAt = (i) => 0.25 + i * 0.3, linkAt = (j) => 0.25 + nodes.length * 0.3 + j * 0.35;
+  let s = `<g transform="${tr}" opacity="${a}">${glass(0, 0, w, h)}`;
+  if (c.title) s += `<text x="44" y="58" font-size="24" font-weight="800" fill="${ACC}" letter-spacing="3">${esc(String(c.title).toUpperCase())}</text>`;
+  if (c.accent) s += `<text x="${w - 44}" y="58" font-size="24" font-weight="600" fill="${MUTED}" text-anchor="end">${esc(c.accent)}</text>`;
+  links.forEach((l, j) => {
+    const p = ease((local - linkAt(j)) / 0.5), A = pos[l.from], B = pos[l.to];
+    if (p <= 0 || !A || !B) return;
+    const col = l.off ? MUTED : l.bad ? "#fb7185" : accentOf(l.color || "#8fe3b0");
+    const dx = B[0] - A[0], dy = B[1] - A[1], len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+    const x1 = A[0] + ux * 62, y1 = A[1] + uy * 62, x2 = B[0] - ux * 66, y2 = B[1] - uy * 66;
+    const ex = x1 + (x2 - x1) * p, ey = y1 + (y2 - y1) * p;
+    const dash = l.off ? `stroke-dasharray="10 12"` : `stroke-dasharray="22 14" stroke-dashoffset="${-local * 90}"`;
+    s += `<path d="M${x1} ${y1} L${ex} ${ey}" stroke="${col}" stroke-width="9" stroke-linecap="round" ${dash} opacity="${l.off ? 0.6 : 1}"/>`;
+    if (p >= 1 && !l.off) {
+      s += `<path d="M${x2 - ux * 22 - uy * 15} ${y2 - uy * 22 + ux * 15} L${x2} ${y2} L${x2 - ux * 22 + uy * 15} ${y2 - uy * 22 - ux * 15}" stroke="${col}" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
+      const f = ((local * 0.6 + j * 0.17) % 1), fx = x1 + (x2 - x1) * f, fy = y1 + (y2 - y1) * f;
+      s += `<circle cx="${fx}" cy="${fy}" r="11" fill="#fff" opacity=".95"/>`;
+    }
+    if (l.off && p >= 1) s += `<g transform="translate(${(x1 + x2) / 2} ${(y1 + y2) / 2})"><circle r="20" fill="#fb7185"/><path d="M-8 -8L8 8M8 -8L-8 8" stroke="#fff" stroke-width="5" stroke-linecap="round"/></g>`;
+    if (l.label && p >= 1) {
+      const mx = (x1 + x2) / 2 - uy * 34, my = (y1 + y2) / 2 + ux * 34 + 8, lw = tw(l.label, 24, 0.58) + 28;
+      s += `<rect x="${mx - lw / 2}" y="${my - 26}" width="${lw}" height="38" rx="19" fill="${GLASS}" fill-opacity=".9"/><text x="${mx}" y="${my}" font-size="24" font-weight="700" fill="${col}" text-anchor="middle">${esc(l.label)}</text>`;
+    }
+  });
+  nodes.forEach((n, i) => {
+    const p = back((local - nodeAt(i)) / 0.35), P = pos[n.id ?? String(i)];
+    if (p <= 0 || !P) return;
+    const col = n.bad ? "#fb7185" : accentOf(n.color || "#8fe3b0"), hot = n.hot ? 1 + 0.06 * Math.sin(local * 8) : 1;
+    s += `<g transform="translate(${P[0]} ${P[1]}) scale(${p * hot})"><circle r="56" fill="${col}" fill-opacity=".16" stroke="${col}" stroke-width="4"/><g color="#fff" transform="scale(1.7)">${ICONS[n.icon] || ICONS.dot}</g></g>`;
+    // Top-half nodes are labelled above the circle so incoming links never cross the text.
+    const up = P[1] < PY + IH * 0.42, ly = up ? P[1] - (n.sub ? 112 : 78) : P[1] + 98;
+    if (p > 0.6) s += `<text x="${P[0]}" y="${ly}" font-size="30" font-weight="800" fill="#fff" text-anchor="middle" opacity="${Math.min(1, (p - 0.6) * 2.5)}">${esc(n.label || "")}</text>`;
+    if (p > 0.6 && n.sub) s += `<text x="${P[0]}" y="${ly + 34}" font-size="22" font-weight="600" fill="${MUTED}" text-anchor="middle">${esc(n.sub)}</text>`;
+  });
+  return s + `</g>`;
+}
+
+// ───────── motion graphics (2D): animated gradient stage, kinetic type, visual metaphors ─────────
+function mgStage(t, hue) {
+  const c1 = hue === "warm" ? "#2a1430" : "#0b1430", c2 = hue === "warm" ? "#4a1d2a" : "#13284a";
+  let s = `<defs><linearGradient id="mgbg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient><radialGradient id="blob"><stop offset="0" stop-color="#34d399" stop-opacity=".35"/><stop offset="1" stop-color="#34d399" stop-opacity="0"/></radialGradient><radialGradient id="blob2"><stop offset="0" stop-color="#60a5fa" stop-opacity=".3"/><stop offset="1" stop-color="#60a5fa" stop-opacity="0"/></radialGradient></defs><rect width="${W}" height="${H}" fill="url(#mgbg)"/>`;
+  s += `<circle cx="${300 + 120 * Math.sin(t * 0.4)}" cy="${500 + 90 * Math.cos(t * 0.3)}" r="520" fill="url(#blob)"/><circle cx="${820 + 100 * Math.cos(t * 0.35)}" cy="${1350 + 120 * Math.sin(t * 0.28)}" r="600" fill="url(#blob2)"/>`;
+  for (let y = 60; y < H; y += 90) for (let x = 60; x < W; x += 90) s += `<circle cx="${x}" cy="${y}" r="2" fill="#fff" opacity=".07"/>`;
+  return s;
+}
+// Kinetic typography: words land one by one, key words in the accent colour.
+function kinetic(k, local, dur) {
+  const lines = k.lines || [], em = new Set((k.em || []).map((x) => x.toUpperCase()));
+  const words = lines.flatMap((l, li) => l.split(/\s+/).filter(Boolean).map((w) => ({ w, li })));
+  const span = Math.max(0.6, Math.min(dur - 0.6, words.length * 0.32));
+  let s = "", idx = 0;
+  const lh = 150, top = (k.y || (k.icon ? 1000 : 760)) - (lines.length - 1) * lh / 2;
+  if (k.icon && ICONS[k.icon]) {
+    // Hero icon above the words: pops in, then breathes; red when "bad".
+    const p = back(local / 0.4), pulse = 1 + 0.05 * Math.sin(local * 4), col = k.bad ? "#fb7185" : ACC, cy = top - 360;
+    if (p > 0) s += `<g transform="translate(${W / 2} ${cy}) scale(${p * pulse})"><circle r="150" fill="${col}" fill-opacity=".14"/><circle r="118" fill="${col}" fill-opacity=".22" stroke="${col}" stroke-width="6"/><g color="#fff" transform="scale(3.6)">${ICONS[k.icon]}</g></g>`;
+  }
+  lines.forEach((l, li) => {
+    const ws = l.split(/\s+/).filter(Boolean), fs = Math.min(140, Math.floor(920 / Math.max(4, l.length * 0.74)));
+    const widths = ws.map((w) => tw(w, fs, 0.72) + fs * 0.32), total = widths.reduce((a, b) => a + b, 0);
+    let x = W / 2 - total / 2;
+    ws.forEach((w, wi) => {
+      const at = (idx / words.length) * span, p = back((local - at) / 0.28), on = em.has(w.toUpperCase().replace(/[^A-Z0-9?!]/g, "")) || em.has(w.toUpperCase());
+      if (p > 0) {
+        const cx = x + widths[wi] / 2, cy = top + li * lh;
+        s += `<g transform="translate(${cx} ${cy + (1 - Math.min(1, p)) * 40}) scale(${0.6 + 0.4 * p})" opacity="${Math.min(1, p)}">`
+          + (on ? `<rect x="${-widths[wi] / 2 + 4}" y="${-fs * 0.86}" width="${widths[wi] - 8}" height="${fs * 1.1}" rx="18" fill="#34d399"/>` : "")
+          + `<text y="0" font-size="${fs}" font-weight="800" fill="${on ? "#06281c" : "#fff"}" text-anchor="middle">${esc(w)}</text></g>`;
+      }
+      x += widths[wi]; idx++;
+    });
+  });
+  return s;
+}
+// Iceberg: the visible tip vs the work hidden under the water.
+function iceberg(c, local) {
+  const wl = 820, dive = ease((local - 1.0) / 1.2), shift = -dive * 380;
+  let s = `<g transform="translate(0 ${shift})">`;
+  s += `<rect y="${wl}" width="${W}" height="${H + 400}" fill="#0e3a5c" opacity=".85"/><path d="M0 ${wl} Q ${W / 4} ${wl - 14} ${W / 2} ${wl} T ${W} ${wl}" fill="none" stroke="#7dd3fc" stroke-width="5" opacity=".8"/>`;
+  s += `<path d="M${W / 2 - 150} ${wl} L${W / 2 - 40} ${wl - 200} L${W / 2 + 30} ${wl - 150} L${W / 2 + 150} ${wl}Z" fill="#e0f2fe"/>`;
+  s += `<path d="M${W / 2 - 150} ${wl} L${W / 2 + 150} ${wl} L${W / 2 + 330} ${wl + 420} L${W / 2 + 120} ${wl + 640} L${W / 2 - 200} ${wl + 600} L${W / 2 - 360} ${wl + 330}Z" fill="#bae6fd" opacity=".55"/>`;
+  s += `<g opacity="${ease(local / 0.4)}"><rect x="${W / 2 - 170}" y="${wl - 330}" width="340" height="80" rx="22" fill="${GLASS}" fill-opacity=".8"/><text x="${W / 2}" y="${wl - 278}" font-size="40" font-weight="800" fill="#fff" text-anchor="middle">${esc(c.tip)}</text></g>`;
+  (c.below || []).slice(0, 4).forEach((b, i) => {
+    const ap = ease((local - 1.6 - i * 0.4) / 0.35); if (ap <= 0) return;
+    const y = wl + 150 + i * 130, bw = tw(b, 34, 0.6) + 70;
+    s += `<g opacity="${ap}" transform="translate(${(1 - ap) * (i % 2 ? 40 : -40)} 0)"><rect x="${W / 2 - bw / 2}" y="${y}" width="${bw}" height="84" rx="22" fill="#fb7185" fill-opacity=".9"/><text x="${W / 2}" y="${y + 55}" font-size="34" font-weight="700" fill="#fff" text-anchor="middle">${esc(b)}</text></g>`;
+  });
+  s += `</g>`;
+  if (c.label) s += `<text x="${W / 2}" y="250" font-size="44" font-weight="800" fill="#fff" text-anchor="middle" opacity="${ease(local / 0.5) * (1 - dive)}">${esc(c.label)}</text>`;
+  return s;
+}
+// Hourglass: sand drains while the label says what eats the time.
+function hourglass(c, local, dur) {
+  const cx = W / 2, cy = 820, k = Math.min(1, local / Math.max(1, dur - 0.5)), top = 1 - k;
+  let s = `<g opacity="${ease(local / 0.4)}">`;
+  s += `<path d="M${cx - 190} ${cy - 320} H${cx + 190} M${cx - 190} ${cy + 320} H${cx + 190}" stroke="#fbbf24" stroke-width="16" stroke-linecap="round"/>`;
+  s += `<path d="M${cx - 160} ${cy - 300} C${cx - 160} ${cy - 120} ${cx - 20} ${cy - 60} ${cx - 20} ${cy} C${cx - 20} ${cy + 60} ${cx - 160} ${cy + 120} ${cx - 160} ${cy + 300} H${cx + 160} C${cx + 160} ${cy + 120} ${cx + 20} ${cy + 60} ${cx + 20} ${cy} C${cx + 20} ${cy - 60} ${cx + 160} ${cy - 120} ${cx + 160} ${cy - 300}Z" fill="#fff" fill-opacity=".08" stroke="#fff" stroke-opacity=".5" stroke-width="5"/>`;
+  const th = 240 * top; s += `<path d="M${cx - 150 * Math.sqrt(top)} ${cy - 40 - th} L${cx + 150 * Math.sqrt(top)} ${cy - 40 - th} L${cx} ${cy - 30}Z" fill="#fbbf24" opacity="${top > 0.02 ? 1 : 0}"/>`;
+  s += `<line x1="${cx}" y1="${cy - 30}" x2="${cx}" y2="${cy + 290 - 200 * k}" stroke="#fbbf24" stroke-width="5" opacity="${top > 0.02 ? 0.9 : 0}"/><path d="M${cx - 160 * Math.sqrt(k)} ${cy + 296} Q ${cx} ${cy + 296 - 230 * k} ${cx + 160 * Math.sqrt(k)} ${cy + 296}Z" fill="#fbbf24"/>`;
+  (c.items || []).slice(0, 3).forEach((it, i) => { const ap = ease((local - 0.5 - i * 0.6) / 0.3); if (ap > 0) { const side = i % 2 ? 1 : -1, y = cy - 180 + i * 180, bw = tw(it, 32, 0.6) + 60, x = side > 0 ? cx + 230 : cx - 230 - bw; s += `<g opacity="${ap}"><rect x="${x}" y="${y}" width="${bw}" height="72" rx="20" fill="${GLASS}" fill-opacity=".8"/><text x="${x + bw / 2}" y="${y + 47}" font-size="32" font-weight="700" fill="#fff" text-anchor="middle">${esc(it)}</text></g>`; } });
+  if (c.label) s += `<text x="${cx}" y="${cy + 430}" font-size="44" font-weight="800" fill="#fff" text-anchor="middle">${esc(c.label)}</text>`;
+  return s + `</g>`;
+}
+
+// Subtitles: up to 3 words at once, the spoken word on a green box
+// (measured in the browser after drawing, so boxes fit the real text).
+let SUB = null;
+// Which word is being spoken: exact times from align.py when present, else an estimate.
+function spokenIndex(tm, local, words) {
+  if (tm.words && tm.words.length === words.length) {
+    let c = -1; for (let k = 0; k < tm.words.length; k++) if (tm.words[k].t <= local + 0.05) c = k;
+    return Math.max(0, c);
+  }
+  const lens = words.map((w) => w.length + 1), tot = lens.reduce((a, b) => a + b, 0);
+  let acc = 0;
+  for (let i = 0; i < words.length; i++) { acc += lens[i]; if (local < acc / tot * Math.max(0.5, tm.speech)) return i; }
+  return words.length - 1;
+}
+function subtitle(step, local) {
+  SUB = null;
+  const words = (step.say || "").split(/\s+/).filter(Boolean);
+  if (!words.length || local > step.speech + 0.2) return "";
+  const cur = spokenIndex(step.tm || { speech: step.speech }, local, words);
+  const start = Math.floor(cur / 3) * 3, chunk = words.slice(start, start + 3);
+  SUB = { cur: cur - start, chunk };
+  return `<rect id="subbox" rx="14" fill="#34d399"/><text id="sub" x="${W / 2}" y="1540" font-size="70" font-weight="800" text-anchor="middle" fill="#fff" stroke="#000" stroke-opacity=".55" stroke-width="10" paint-order="stroke" stroke-linejoin="round">${chunk.map((w, j) => `<tspan${j === SUB.cur ? ` fill="#06281c" stroke="none"` : ""}>${esc(w)}${j < chunk.length - 1 ? " " : ""}</tspan>`).join("")}</text>`;
+}
+function fitSubtitle() {
+  const el = document.getElementById("sub"); if (!el || !SUB) return;
+  let len = el.getComputedTextLength();
+  if (len > 940) { el.setAttribute("font-size", String(Math.floor(70 * 940 / len))); len = el.getComputedTextLength(); }
+  const before = SUB.chunk.slice(0, SUB.cur).map((w) => w + " ").join("").length;
+  const x0 = el.getStartPositionOfChar(before).x, n = SUB.chunk[SUB.cur].length;
+  const w = el.getSubStringLength(before, n), fs = Number(el.getAttribute("font-size"));
+  const box = document.getElementById("subbox");
+  box.setAttribute("x", x0 - 12); box.setAttribute("width", w + 24);
+  box.setAttribute("y", 1540 - fs * 0.84); box.setAttribute("height", fs * 1.1);
+}
+
+
+// ───────── Paper theme: a fixed, tidy layout for every scene ─────────
+// [top bar] → [spoken line, mono] → [headline with one highlighted word] → [one visual zone]
+let PHOTO = "";
+let P_ACC = "#10b981"; const P_INK = "#0f172a", P_SLATE = "#475569";
+// Per-video look (not one template): the background is built from THIS video's own photos
+// (blurred, slow drift) or a palette picked from its title; accent colour varies too.
+let LOOK = null;
+function look() {
+  if (LOOK) return LOOK;
+  const key = String(SPEC.lookSeed || SPEC.posterSubject || SPEC.barTitle || "");
+  let h = 7; for (const c of key) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  // ONE fixed NORS look for every video: terracotta accent on black, so viewers know it is NORS
+  const PAL = [{ acc: "#E2725B", ink: "#0b0b0c" }];
+  const photos = (SPEC.steps || []).map((st) => st.image && st.image.src).filter(Boolean);
+  LOOK = { ...PAL[h % PAL.length], kind: "bold", photos, h };
+  P_ACC = LOOK.acc;
+  return LOOK;
+}
+// a specific person/thing the footage does not show (e.g. a portrait) keeps its photo
+function photoBeatsVideo(im) {
+  const subj = String(SPEC.brollSubject || "").toLowerCase();
+  const w = String(im.wiki || im.query || "").toLowerCase();
+  return !!im.wiki && !!subj && !w.includes(subj);
+}
+function lookBg(i, local, t) {
+  // Bold editorial stage: solid near-black, sharp; a scene with a photo shows it FULL-BLEED.
+  const L = look(), st = SPEC.steps[i] || {};
+  let s = `<rect width="${W}" height="${H}" fill="${L.ink}"/>`;
+  const usePhoto = st.image && st.image.src && (!(st.bgv && st.bgv.count) || photoBeatsVideo(st.image));
+  if (usePhoto) {
+    const tm = TL.steps[i], k = Math.min(1, local / Math.max(1, tm.dur)), z = 1.04 + 0.1 * k, dx = (i % 2 ? 1 : -1) * 36 * (k - 0.5);
+    s += `<g transform="translate(${W / 2 + dx} ${H / 2}) scale(${z}) translate(${-W / 2} ${-H / 2})"><image href="${st.image.src}" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/></g>`
+      + `<defs><linearGradient id="bshade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".82"/><stop offset=".42" stop-color="#000" stop-opacity=".15"/><stop offset=".7" stop-color="#000" stop-opacity=".1"/><stop offset="1" stop-color="#000" stop-opacity=".85"/></linearGradient></defs>`
+      + `<rect width="${W}" height="${H}" fill="url(#bshade)"/>` + (i === 0 ? ornaments(local) : "");
+  } else if (st.bgv && st.bgv.count) {
+    // real footage behind the scene (b-roll), darkened top and bottom for the text
+    const f = Math.min(st.bgv.count - 1, Math.floor(local * st.bgv.fps));
+    s += `<image href="${st.bgv.dir}/f_${String(f).padStart(4, "0")}.jpg" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>`
+      + `<defs><linearGradient id="vshade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".8"/><stop offset=".45" stop-color="#000" stop-opacity=".35"/><stop offset=".75" stop-color="#000" stop-opacity=".3"/><stop offset="1" stop-color="#000" stop-opacity=".85"/></linearGradient></defs>`
+      + `<rect width="${W}" height="${H}" fill="url(#vshade)"/>`;
+    if (i === 0) s += ornaments(local);
+  } else {
+    // one hard accent block that slides in: graphic, not decoration
+    const p = Math.min(1, Math.max(0, local / 0.35)), e = 1 - Math.pow(1 - p, 3);
+    s += `<rect x="0" y="${H - 14}" width="${W * e}" height="14" fill="${L.acc}"/>`;
+  }
+  return s;
+}
+function starburst(cx, cy, r, rot, sc) {
+  let d = ""; const n = 12;
+  for (let k = 0; k < n; k++) { const a = (k / n) * Math.PI * 2 + rot, b = a + Math.PI / n * 0.35, c = a - Math.PI / n * 0.35;
+    d += `M${cx + Math.cos(c) * r * 0.12} ${cy + Math.sin(c) * r * 0.12}L${cx + Math.cos(a) * r} ${cy + Math.sin(a) * r}L${cx + Math.cos(b) * r * 0.12} ${cy + Math.sin(b) * r * 0.12}Z`; }
+  return `<g transform="translate(${cx} ${cy}) scale(${sc}) translate(${-cx} ${-cy})"><path d="${d}" fill="${P_ACC}" stroke="${P_ACC}" stroke-width="14" stroke-linejoin="round"/></g>`;
+}
+function ornaments(local) {
+  const p = back(local / 0.45); if (p <= 0) return "";
+  return `<g opacity=".95">${starburst(940, 250, 74, local * 0.35, p)}</g>`;
+}
+function paperBg(dark) {
+  const bgc = dark ? "#0b0b0c" : "#eef2f7", line = dark ? "#2a2a2e" : "#d9e0ea";
+  let s = `<rect width="${W}" height="${H}" fill="${bgc}"/>`;
+  for (let x = 0; x <= W; x += 60) s += `<line x1="${x}" y1="0" x2="${x}" y2="${H}" stroke="${line}" stroke-width="2"/>`;
+  for (let y = 0; y <= H; y += 60) s += `<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="${line}" stroke-width="2"/>`;
+  return s;
+}
+function paperBar(dark, label) {
+  return `<g transform="translate(44 92)"><rect width="16" height="44" fill="${P_ACC}"/><text x="30" y="36" font-family="'Inter Tight',Poppins,sans-serif" font-size="34" font-weight="900" letter-spacing="2" fill="#ffffff">NORS</text>`
+    + `<text x="1000" y="34" text-anchor="end" font-family="'JetBrains Mono',monospace" font-size="24" font-weight="700" fill="#ffffff" opacity=".7">@norscorporation</text></g>`;
+}
+// Big captions for sound-off viewers: 2-4 words at a time, the word being spoken lit up.
+function bigCaption(step, local, tm, y, cx) {
+  const words = (step.say || "").split(/\s+/).filter(Boolean); if (!words.length) return "";
+  const cur = spokenIndex(tm, local, words);
+  const start = Math.floor(cur / 3) * 3, chunk = words.slice(start, start + 3);
+  const fs = 74, txt = chunk.join(" ").replace(/[(),"]/g, "");
+  const w = measure(txt, fs, 900, "'Inter Tight',Poppins,sans-serif", -1) * 1.08 + 40;
+  const scale = Math.min(1, 900 / w);
+  const spans = chunk.map((x, k) => { const on = start + k === cur, done = start + k < cur;
+    return `<tspan fill="${on ? P_ACC : "#ffffff"}" opacity="${on || done ? 1 : 0.6}">${esc(x.replace(/[(),"]/g, ""))} </tspan>`; }).join("");
+  return `<g transform="translate(${cx} ${y}) scale(${scale})"><text x="0" y="0" text-anchor="middle" font-family="'Inter Tight',Poppins,sans-serif" font-size="${fs}" font-weight="900" letter-spacing="-1" stroke="#000" stroke-width="10" paint-order="stroke" stroke-linejoin="round">${spans}</text></g>`;
+}
+// The spoken words, typed as they are said (chunks of ~6 words), key word underlined.
+function paperSpoken(step, local, tm, dark, em) {
+  const words = (step.say || "").split(/\s+/).filter(Boolean); if (!words.length) return "";
+  const cur = spokenIndex(tm, local, words);
+  const start = Math.floor(cur / 6) * 6, chunk = words.slice(start, Math.min(words.length, start + 6));
+  const ink = dark ? "#cbd5e1" : P_SLATE, strong = dark ? "#ffffff" : P_INK;
+  let s = `<text x="44" y="268" font-family="'JetBrains Mono',monospace" font-size="34" font-weight="500" fill="${ink}">`;
+  chunk.forEach((w, k) => {
+    const on = start + k <= cur, key = em.has(w.toUpperCase().replace(/[^A-Z0-9%]/g, ""));
+    s += `<tspan fill="${key ? strong : ink}" font-weight="${key ? 700 : 500}" text-decoration="${key ? "underline" : "none"}" opacity="${on ? 1 : 0.28}">${esc(w)} </tspan>`;
+  });
+  return s + `<tspan fill="${ink}" opacity=".6">→</tspan></text>`;
+}
+// Measure with a real SVG text node (same fonts, same fallback as the frame).
+function measure(str, fs, weight = 800, family = "'Inter Tight',Poppins,sans-serif", spacing = -3) {
+  let el = document.getElementById("meas");
+  if (!el) { el = document.createElementNS("http://www.w3.org/2000/svg", "text"); el.id = "meas"; el.setAttribute("x", "-9999"); el.setAttribute("y", "-9999"); document.querySelector("svg:not(#v)").appendChild(el); }
+  el.setAttribute("font-family", family); el.setAttribute("font-size", fs); el.setAttribute("font-weight", weight); el.setAttribute("letter-spacing", spacing);
+  el.textContent = String(str);
+  return el.getComputedTextLength();
+}
+// Big headline: words land one by one, the key word sits in an accent box.
+function paperHeadline(h, local, dark) {
+  const words = String(h.text || "").split(/\s+/).filter(Boolean); if (!words.length) return { svg: "", bottom: 300 };
+  const em = new Set([].concat(h.em || []).map((x) => String(x).toUpperCase()));
+  const fs = words.join(" ").length > 26 ? 104 : 124, maxW = 992, gap = fs * 0.24;
+  const lines = [[]]; let lw = 0;
+  words.forEach((w) => { const ww = measure(w, fs, 900, "'Inter Tight',Poppins,sans-serif", -4) + (em.has(w.toUpperCase()) ? 40 : 0); if (lw + ww > maxW && lines[lines.length - 1].length) { lines.push([]); lw = 0; } lines[lines.length - 1].push({ w, ww }); lw += ww + gap; });
+  const ink = dark ? "#ffffff" : P_INK, top = 300 + fs; let s = "", n = 0;
+  lines.slice(0, 3).forEach((ln, li) => {
+    let x = 44; const y = top + li * fs * 1.08;
+    ln.forEach(({ w, ww }) => {
+      const p = back((local - n * 0.09) / 0.32); n++;
+      if (p > 0) {
+        const on = em.has(w.toUpperCase());
+        s += `<g transform="translate(${x} ${y + (1 - p) * 26})" opacity="${Math.min(1, p * 1.5)}">`
+          + (on ? `<rect x="-6" y="${-fs * 0.86}" width="${ww - 8}" height="${fs * 1.06}" rx="6" fill="#0b0b0c"/><rect x="-6" y="${fs * 0.14}" width="${ww - 8}" height="10" fill="${P_ACC}"/>` : "")
+          + `<text x="${on ? 14 : 0}" y="0" font-family="'Inter Tight',Poppins,sans-serif" font-size="${fs}" font-weight="900" letter-spacing="-4" fill="#ffffff">${esc(w)}</text></g>`;
+      }
+      x += ww + gap;
+    });
+  });
+  return { svg: s, bottom: top + (Math.min(3, lines.length) - 1) * fs * 1.08 + 40 };
+}
+// Components were drawn for a dark stage: recolour them for paper.
+function paperize(svg, dark) {
+  let s = svg.split("#34d399").join(P_ACC).split("#06281c").join("#ffffff");
+  if (!dark) s = s.split('fill="#fff"').join(`fill="${P_INK}"`).split('stroke="#fff"').join(`stroke="${P_INK}"`).split('color="#fff"').join(`color="${P_INK}"`).split(MUTED).join(P_SLATE);
+  return s;
+}
+// Real example photo: framed card with a slow push-in, caption sticker and credit.
+function photoCard(im, local, dur, top, dark) {
+  const w = 960, h = Math.min(860, H - top - 160), x = (W - w) / 2, p = back(local / 0.45);
+  if (p <= 0) return "";
+  const z = 1.04 + 0.08 * Math.min(1, local / Math.max(1, dur)), id = `ph${Math.round(top)}`;
+  const edge = dark ? "#000000" : P_INK;
+  let s = `<g transform="translate(${x} ${top + (1 - p) * 40}) rotate(${-1.2 * p} ${w / 2} ${h / 2})" opacity="${Math.min(1, p * 1.4)}">`
+    + `<rect x="12" y="14" width="${w}" height="${h}" rx="28" fill="${edge}"/><rect width="${w}" height="${h}" rx="28" fill="#fff" stroke="${edge}" stroke-width="6"/>`
+    + `<clipPath id="${id}"><rect x="16" y="16" width="${w - 32}" height="${h - 32}" rx="18"/></clipPath>`
+    + `<g clip-path="url(#${id})"><g transform="translate(${w / 2} ${h / 2}) scale(${z}) translate(${-w / 2} ${-h / 2})"><image href="${im.src}" x="16" y="16" width="${w - 32}" height="${h - 32}" preserveAspectRatio="xMidYMid slice"/></g></g>`;
+  if (im.caption) {
+    const cw = tw(im.caption, 36, 0.6) + 60, cp = back((local - 0.5) / 0.4);
+    if (cp > 0) s += `<g transform="translate(36 ${h - 96}) scale(${cp})"><rect x="6" y="8" width="${cw}" height="68" rx="34" fill="${edge}"/><rect width="${cw}" height="68" rx="34" fill="#fde047" stroke="${edge}" stroke-width="5"/><text x="${cw / 2}" y="46" font-size="34" font-weight="800" text-anchor="middle" fill="${P_INK}">${esc(im.caption)}</text></g>`;
+  }
+  // data chips: the numbers behind the fact, landing one by one on the photo
+  (im.data || []).slice(0, 3).forEach((d, k) => {
+    const dp = back((local - 0.8 - k * 0.6) / 0.4); if (dp <= 0) return;
+    const txt = String(d), fw = Math.min(w - 80, tw(txt, 38, 0.58) + 70), y = 40 + k * 92;
+    s += `<g transform="translate(40 ${y}) scale(${dp})"><rect x="6" y="8" width="${fw}" height="74" rx="18" fill="${edge}"/><rect width="${fw}" height="74" rx="18" fill="${P_INK}" stroke="${edge}" stroke-width="4"/><rect x="14" y="16" width="10" height="42" rx="5" fill="${P_ACC}"/><text x="40" y="50" font-size="38" font-weight="800" fill="#fff">${esc(txt)}</text></g>`;
+  });
+  if (im.credit) s += `<text x="${w - 24}" y="${h + 50}" font-size="20" font-weight="500" text-anchor="end" fill="${dark ? "#94a3b8" : P_SLATE}">${esc(im.credit)}</text>`;
+  return s + `</g>`;
+}
+// Full-bleed photo scene: the photo is the stage; facts land as hard, bold labels.
+function photoOverlay(im, local) {
+  let s = "";
+  const items = [].concat(im.data || []).slice(0, 3);
+  if (im.caption) items.push(im.caption);
+  items.forEach((txt, k) => {
+    const p = back((local - 0.35 - k * 0.45) / 0.35); if (p <= 0) return;
+    const last = im.caption && k === items.length - 1, fsz = last ? 46 : 44;
+    const fw = Math.min(W - 88, tw(String(txt), fsz, 0.6) + 56), y = (BOTTOM ? 560 : 1180) + k * 96;
+    s += `<g transform="translate(${44 - (1 - p) * 60} ${y})" opacity="${Math.min(1, p * 1.4)}">`
+      + `<rect width="${fw}" height="80" fill="${last ? P_ACC : "#0b0b0c"}"/>`
+      + (last ? "" : `<rect width="10" height="80" fill="${P_ACC}"/>`)
+      + `<text x="${last ? 26 : 34}" y="55" font-family="'Inter Tight',Poppins,sans-serif" font-size="${fsz}" font-weight="900" fill="${last ? "#0b0b0c" : "#ffffff"}">${esc(String(txt))}</text></g>`;
+  });
+  if (im.credit) s += `<text x="${W - 44}" y="${H - 34}" font-size="20" font-weight="600" text-anchor="end" fill="#ffffff" opacity=".6">${esc(im.credit)}</text>`;
+  return s;
+}
+function headlineOf(st) {
+  if (st.headline) return st.headline;
+  const c = st.schematic || st.flow || st.compare || st.uicard || st.notebook || st.iceberg || st.hourglass;
+  const title = c && (c.title || c.label);
+  return title ? { text: title, em: [] } : null;
+}
+let BOTTOM = false;
+function paperStep(st, i, local, tm, t) {
+  BOTTOM = false;
+  const lb = lookBg(i, local, t);
+  const dark = !!lb || st.mg === "warm" || !!st.bgimg || !!(st.s3d && st.s3d.count);
+  LIGHT = dark ? 2 : 1;
+  const em = new Set([].concat((st.headline && st.headline.em) || (st.kinetic && st.kinetic.em) || []).map((x) => String(x).toUpperCase().replace(/[^A-Z0-9%]/g, "")));
+  let s = lb || paperBg(dark);
+  if (st.s3d && st.s3d.count) {
+    // signature 3D shot (recorded frames), full-bleed with a soft top/bottom shade for the text
+    const f = Math.min(st.s3d.count - 1, Math.floor(local * st.s3d.fps));
+    s = `<image href="${st.s3d.dir}/f_${String(f).padStart(4, "0")}.jpg" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>`
+      + `<defs><linearGradient id="s3shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".55"/><stop offset=".35" stop-color="#000" stop-opacity="0"/><stop offset=".8" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".5"/></linearGradient></defs><rect width="${W}" height="${H}" fill="url(#s3shade)"/>`;
+  } else if (st.bgimg) {
+    // cinematic 3D backdrop: slow dolly-in with a gentle pan, darkened for legible cards
+    const k = Math.min(1, local / Math.max(1, tm.dur)), z = 1.05 + 0.08 * k, dx = (i % 2 ? 1 : -1) * 30 * (k - 0.5);
+    s = `<g transform="translate(${W / 2 + dx} ${H / 2}) scale(${z}) translate(${-W / 2} ${-H / 2})"><image href="${st.bgimg}" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/></g><rect width="${W}" height="${H}" fill="#050a18" opacity=".42"/>`;
+  }
+  const S3 = !!(st.s3d && st.s3d.count);
+  if (S3) {
+    // full 3D shot: the explanation UI stays, but small (top-left bar + subtitle line)
+    // Professional UI motion: everything eases in at the start of a scene and out at its end.
+    const eo = (x) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);              // ease-out cubic
+    const eb = (x) => { x = Math.min(1, Math.max(0, x)); const c = 1.4; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); }; // ease-out back
+    const out = eo((local - (tm.dur - 0.28)) / 0.28);                                   // 0 → 1 over the last 0.28 s
+    const barIn = i === 0 ? eo(local / 0.6) : 1;
+    s += `<g opacity="${barIn}" transform="translate(${20 - 40 * (1 - barIn)} 0) scale(.75)">${paperBar(true, SPEC.barTitle || "NorsCorporation")}</g>`;
+    // caption band: grows from the centre, accent stripe wipes in, text follows
+    const cb = eo((local - 0.05) / 0.35), cw = (W - 340) * (0.3 + 0.7 * cb);
+    s += `<g opacity="${(1 - out) * Math.min(1, cb * 1.6)}" transform="translate(0 ${10 * out})">`
+      + `<rect x="${(W - 300) / 2 - cw / 2}" y="1540" width="${cw}" height="76" rx="22" fill="#000" fill-opacity=".62"/>`
+      + `<rect x="${(W - 300) / 2 - cw / 2}" y="1540" width="${8 + 0 * cb}" height="76" rx="4" fill="${P_ACC}"/>`
+      + `<g opacity="${eo((local - 0.15) / 0.25)}" transform="translate(0 1322)">${paperSpoken(st, local, tm, true, em)}</g></g>`;
+  } else {
+    s += paperBar(dark, SPEC.barTitle || "NorsCorporation");
+  }
+  let body = "";
+  if (i === 0 && SPEC.poster && st.kinetic) {
+    // Hook scene = the thumbnail: full-bleed poster with a slow push-in, title on top.
+    const z = 1.06 + 0.06 * Math.min(1, local / Math.max(1, tm.dur));
+    s = `<g transform="translate(${W / 2} ${H / 2}) scale(${z}) translate(${-W / 2} ${-H / 2})"><image href="${SPEC.poster}" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/></g>`
+      + `<defs><linearGradient id="pshade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".55"/><stop offset=".45" stop-color="#000" stop-opacity=".15"/><stop offset="1" stop-color="#000" stop-opacity=".65"/></linearGradient></defs><rect width="${W}" height="${H}" fill="url(#pshade)"/>`
+      + paperBar(true, SPEC.barTitle || "NorsCorporation");
+    body += kinetic({ ...st.kinetic, icon: undefined, y: st.kinetic.y || 700 }, local, tm.dur);
+    s += body; body = "";
+  } else if (st.kinetic && !st.headline) {
+    body += kinetic({ ...st.kinetic, ...(S3 ? { icon: undefined } : {}), y: st.kinetic.y || (st.save ? 640 : st.kinetic.icon ? 1080 : 900) }, local, tm.dur);
+  } else {
+    const h = headlineOf(st) || { text: "", em: [] };
+    const hd = paperHeadline(h, local, dark);
+    if (S3) {
+      // headline: mask reveal from below + slight overshoot, accent underline wipes, slides up and fades out
+      const eo = (x) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
+      const k = eo((local - 0.1) / 0.5), out = eo((local - (tm.dur - 0.28)) / 0.28);
+      const ov = 1 + 0.04 * Math.sin(Math.min(1, local / 0.6) * Math.PI);
+      const cid3 = `hm${i}`, hb = Math.max(120, hd.bottom);
+      s += `<defs><clipPath id="${cid3}"><rect x="0" y="${hb * (1 - k) - 40}" width="${W}" height="${hb + 80}"/></clipPath></defs>`
+        + `<g clip-path="url(#${cid3})" opacity="${1 - out}"><g transform="translate(16 ${-50 + 60 * (1 - k) - 30 * out}) scale(${0.62 * ov})">${hd.svg}</g></g>`
+        + `<rect x="36" y="${hb * 0.62 - 34}" width="${220 * eo((local - 0.35) / 0.4) * (1 - out)}" height="6" rx="3" fill="${P_ACC}"/>`;
+    } else {
+      const lay = st.layout || "top", hasVis = !!(st.image && st.image.src) || !!(st.bgv && st.bgv.count);
+      const plain = !st.uicard && !st.compare && !st.flow && !st.schematic && !st.notebook && !st.timeline && !st.hourglass && !st.iceberg;
+      const photo = !!(st.image && st.image.src);
+      const shift = lay === "center" && plain && !photo && !st.big ? 420 : lay === "bottom" && plain && photo && !st.big ? 1020 : 0;
+      s += shift ? `<g transform="translate(0 ${shift})">${hd.svg}</g>` : hd.svg;
+      if (lay === "bottom" && shift) BOTTOM = true;
+    }
+    // the visual zone starts under the headline; component titles are dropped (the headline says it)
+    const strip = (c) => (c ? { ...c, title: st.headline ? c.title : "" } : c);
+    let comp = "";
+    if (st.image && st.image.src) {
+      // a photo scene: the photo is the visual (drawn after paperize so its colours stay true)
+      PHOTO = photoOverlay(!(st.bgv && st.bgv.count) || photoBeatsVideo(st.image) ? st.image : { ...st.image, credit: "" }, local);
+    }
+    // Owner: no iceberg illustration (it was used where it made no sense); show its points plainly
+    if (st.iceberg) comp += uiCard({ rows: [].concat(st.iceberg.below || []).map((x) => ({ title: String(x) })), tags: [] }, local);
+    if (st.hourglass) comp += hourglass(st.hourglass, local, tm.dur);
+    if (st.uicard) comp += uiCard(strip(st.uicard), local);
+    if (st.compare) comp += compareCard(strip(st.compare), local);
+    if (st.flow) comp += flowCard(strip(st.flow), local);
+    if (st.timeline) comp += timelineCard(st.timeline, local);
+    if (st.notebook) comp += notebookCard(strip(st.notebook), local);
+    if (st.schematic) comp += schematicCard(strip(st.schematic), local);
+    if (S3) {
+      // the 2D explainer becomes a small glass card in the lower third, over the 3D shot
+      PHOTO = "";
+    } else if (PHOTO) comp = ""; // one visual per scene
+    const alone = !comp && !PHOTO && !S3;
+    if (st.big && !PHOTO && !S3) comp += alone ? `<g transform="translate(${W / 2} 0) scale(1.45) translate(${-W / 2} 0)">${big(st.big, local, 520)}</g>` : big(st.big, local, 470);
+    if (S3) comp = ""; // 3D scene: no 2D cards or panels, only bar + headline + subtitle
+    const dy = S3 ? 0 : Math.max(0, hd.bottom - 250);
+    const cid = `zone${i}`;
+    if (S3) body += comp; else body += `<clipPath id="${cid}"><rect x="0" y="${hd.bottom - 10}" width="${W}" height="${H - hd.bottom - 30}"/></clipPath><g clip-path="url(#${cid})"><g transform="translate(0 ${dy})">${comp}</g></g>`;
+  }
+  if (st.save && !S3) body += saveCard(st.save, local);
+  s += paperize(body, dark) + PHOTO; PHOTO = "";
+  const edge = i === 0 || i === SPEC.steps.length - 1;
+  if (SPEC.presenter !== false && edge) s += presenter(st, tm, local, t, S3);
+  if (!S3) s += bigCaption(st, local, tm, BOTTOM ? 1010 : edge && SPEC.presenter !== false ? 1540 : 1690, W / 2);
+  else if (SPEC.mascot !== false && !S3) s += mascot(st, tm, local, t, dark);
+  LIGHT = 0;
+  s += `<rect x="0" y="${H - 8}" width="${W * Math.min(1, t / TL.total)}" height="8" fill="${P_ACC}"/>`;
+  return s;
+}
+
+// ───────── NORS mascot: a face only. Talks in sync with the narration, blinks, and
+// shows the scene's feeling: neutral · talk · kepo (curious) · kaget · senang · mikir.
+function faceFor(st) {
+  if (st.face) return st.face;
+  const t = String(st.tone || "");
+  return /kaget/.test(t) ? "kaget" : /penasaran/.test(t) ? "kepo" : /semangat/.test(t) ? "senang" : /serius/.test(t) ? "mikir" : "neutral";
+}
+function mouthOpen(tm, local) {
+  // real voice loudness per frame (mouth.py) when available
+  if (SPEC.mouth && SPEC.mouth.v && SPEC.mouth.v.length) {
+    const f = (tm.start + local) * SPEC.mouth.fps, i = Math.floor(f), u = f - i, v = SPEC.mouth.v;
+    if (i >= v.length - 1) return 0;
+    return v[i] + (v[i + 1] - v[i]) * u;
+  }
+  // open on each spoken word (exact word times from align.py), closed between words
+  const ws = tm.words || [];
+  if (!ws.length) return local < (tm.speech || 0) ? 0.5 + 0.5 * Math.abs(Math.sin(local * 11)) : 0;
+  for (let k = 0; k < ws.length; k++) {
+    const a = ws[k].t, b = k + 1 < ws.length ? ws[k + 1].t : a + 0.35, d = local - a;
+    if (d >= 0 && local < b) return Math.max(0, Math.sin(Math.min(1, d / Math.max(0.12, Math.min(0.3, b - a))) * Math.PI));
+  }
+  return 0;
+}
+
+// ───────── NORS presenter: a real face (16 expressions in presenter/p0..p15.jpg) that talks
+// in sync with the narration (mouth open on each spoken word) and shows the scene's mood.
+const PRES = { neutral: [0, 11, 1], senang: [2, 2, 3], kaget: [6, 7, 5], kepo: [8, 7, 4], mikir: [12, 11, 1] };
+function presenter(st, tm, local, t, s3) {
+  // Owner: the presenter REACTS like an emoji (kepo, kaget, senang, mikir), it does not "talk".
+  // One expression is held per beat; it changes only when the mood changes, with a soft crossfade.
+  const REACT = { neutral: 0, senang: 2, kaget: 5, kepo: 4, mikir: 12, ketawa: 3, serius: 9, curiga: 13 };
+  const ws = tm.words || [];
+  const say = String(st.say || "");
+  let mood = faceFor(st);
+  if (mood === "neutral") mood = /\?/.test(say) ? "kepo" : /\d|!|ternyata|gila|merinding/i.test(say) ? "kaget" : "senang";
+  // a second beat inside long scenes: from the scene mood to a fitting follow-up
+  const FOLLOW = { kepo: "mikir", kaget: "senang", senang: "ketawa", mikir: "kepo" };
+  const switchAt = tm.dur > 4.5 ? tm.dur * 0.55 : 99;
+  const m2 = FOLLOW[mood] || mood;
+  const k1 = REACT[mood] ?? 0, k2 = REACT[m2] ?? k1;
+  const mix = Math.min(1, Math.max(0, (local - switchAt) / 0.25));
+  const k = mix < 1 ? k1 : k2, kb = k2, mixUp = mix > 0 && mix < 1 ? mix : 0, k2b = kb;
+  // calm motion: pop in at scene start, slow breathing, a small "react" bump when the face changes
+  const pop = local < 0.3 ? 0.85 + 0.15 * (1 - Math.pow(1 - local / 0.3, 3)) : 1;
+  const bump = 1 + 0.05 * Math.max(0, 1 - Math.abs(local - switchAt - 0.1) / 0.2);
+  const sc = pop * bump * (1 + 0.008 * Math.sin(t * 1.4));
+  const tilt = (mood === "kepo" ? -4 : mood === "mikir" ? 3 : 0) + 1.0 * Math.sin(t * 0.8);
+  const nod = 0;
+  void ws; void nod;
+  // cut-out person (no circle, background removed) with a hand-drawn marker highlight around the edge
+  const S = s3 ? 330 : 340, cx = s3 ? 900 : 880, base = s3 ? 1905 : 1880;
+  const dy = 2 * Math.sin(t * 1.2), dx = 1.5 * Math.sin(t * 0.6);
+  const jit = 0;  // steady outline (no boiling line: it read as twitching)
+  return `<defs><filter id="scrib${jit}" x="-20%" y="-20%" width="140%" height="140%">`
+    + `<feMorphology in="SourceAlpha" operator="dilate" radius="9" result="d"/>`
+    + `<feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="${jit + 1}" result="n"/>`
+    + `<feDisplacementMap in="d" in2="n" scale="16" xChannelSelector="R" yChannelSelector="G" result="w"/>`
+    + `<feMorphology in="w" operator="erode" radius="3" result="wi"/>`
+    + `<feComposite in="w" in2="wi" operator="out" result="ring"/>`
+    + `<feFlood flood-color="${P_ACC}"/><feComposite in2="ring" operator="in" result="line"/>`
+    + `<feMerge><feMergeNode in="line"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`
+    + `<g transform="translate(${cx + dx} ${base + dy}) rotate(${tilt}) scale(${sc}) translate(${-S / 2} ${-S})">`
+    + `<g filter="url(#scrib${jit})"><image href="presenter/c${k}.png" width="${S}" height="${S}" preserveAspectRatio="xMidYMax meet"/>`
+    + (mixUp > 0.05 && k2b !== k ? `<image href="presenter/c${k2b}.png" width="${S}" height="${S}" preserveAspectRatio="xMidYMax meet" opacity="${mixUp.toFixed(2)}"/>` : "") + `</g>`
+    + `</g>`;
+}
+function mascot(st, tm, local, t, dark) {
+  const mood = faceFor(st), open = mouthOpen(tm, local);
+  const cx = 880, cy = 1690 + 6 * Math.sin(t * 2.2), R = 118;
+  const blink = (t % 3.6) > 3.45 ? 0.1 : 1;
+  const ink = "#0f172a", skin = "#10b981", shade = "#0b8f63";
+  const tilt = mood === "kepo" ? -10 : mood === "mikir" ? 6 : 2 * Math.sin(t * 1.3);
+  const lookX = mood === "kepo" ? 9 : mood === "mikir" ? -6 : 0, lookY = mood === "mikir" ? -8 : 0;
+  const eyeH = (mood === "kaget" ? 1.25 : 1) * blink, pupil = mood === "kaget" ? 8 : 11;
+  let s = `<g transform="translate(${cx} ${cy}) rotate(${tilt})">`;
+  // head: soft rounded square with a shadow and an antenna dot
+  s += `<rect x="${-R + 10}" y="${-R + 14}" width="${2 * R}" height="${2 * R}" rx="78" fill="${ink}"/>`;
+  s += `<rect x="${-R}" y="${-R}" width="${2 * R}" height="${2 * R}" rx="78" fill="${skin}" stroke="${ink}" stroke-width="7"/>`;
+  s += `<path d="M${-R + 26} ${R - 40} Q0 ${R + 6} ${R - 26} ${R - 40}" fill="${shade}" opacity=".35"/>`;
+  s += `<line x1="0" y1="${-R}" x2="0" y2="${-R - 34}" stroke="${ink}" stroke-width="7" stroke-linecap="round"/><circle cx="0" cy="${-R - 42}" r="14" fill="#fde047" stroke="${ink}" stroke-width="6"/>`;
+  // eyebrows
+  const browL = mood === "kepo" ? -18 : mood === "kaget" ? -14 : mood === "mikir" ? -6 : 0;
+  const browR = mood === "kepo" ? 8 : mood === "kaget" ? -14 : mood === "mikir" ? 4 : 0;
+  s += `<path d="M-66 ${-52 + browL} L-26 ${-58 + browL}" stroke="${ink}" stroke-width="8" stroke-linecap="round"/><path d="M26 ${-58 + browR} L66 ${-52 + browR}" stroke="${ink}" stroke-width="8" stroke-linecap="round"/>`;
+  // eyes
+  if (mood === "senang") {
+    s += `<path d="M-64 -14 Q-46 -36 -28 -14" fill="none" stroke="${ink}" stroke-width="8" stroke-linecap="round"/><path d="M28 -14 Q46 -36 64 -14" fill="none" stroke="${ink}" stroke-width="8" stroke-linecap="round"/>`;
+  } else {
+    for (const ex of [-46, 46]) {
+      const squint = mood === "kepo" && ex < 0 ? 0.7 : 1;
+      s += `<ellipse cx="${ex}" cy="-16" rx="22" ry="${26 * eyeH * squint}" fill="#fff" stroke="${ink}" stroke-width="6"/>`;
+      if (blink > 0.5) s += `<circle cx="${ex + lookX}" cy="${-14 + lookY}" r="${pupil}" fill="${ink}"/><circle cx="${ex + lookX + 4}" cy="${-19 + lookY}" r="3.5" fill="#fff"/>`;
+    }
+  }
+  // cheeks
+  s += `<ellipse cx="-74" cy="24" rx="16" ry="9" fill="#fb7185" opacity=".55"/><ellipse cx="74" cy="24" rx="16" ry="9" fill="#fb7185" opacity=".55"/>`;
+  // mouth: talking opens with each word; otherwise the mood's shape
+  const my = 46;
+  if (open > 0.05) {
+    const w = mood === "kaget" ? 26 : 34, h = 8 + 34 * open;
+    s += `<ellipse cx="0" cy="${my + h / 2 - 6}" rx="${w}" ry="${h / 2 + 4}" fill="#7f1d1d" stroke="${ink}" stroke-width="6"/><ellipse cx="0" cy="${my + h - 6}" rx="${w * 0.55}" ry="${Math.max(2, h * 0.22)}" fill="#fb7185"/>`;
+  } else if (mood === "kaget") {
+    s += `<ellipse cx="0" cy="${my + 6}" rx="16" ry="20" fill="#7f1d1d" stroke="${ink}" stroke-width="6"/>`;
+  } else if (mood === "kepo") {
+    s += `<ellipse cx="10" cy="${my + 4}" rx="10" ry="12" fill="#7f1d1d" stroke="${ink}" stroke-width="5"/>`;
+  } else if (mood === "mikir") {
+    s += `<path d="M-22 ${my + 6} L22 ${my}" stroke="${ink}" stroke-width="8" stroke-linecap="round"/>`;
+  } else if (mood === "senang") {
+    s += `<path d="M-34 ${my - 4} Q0 ${my + 34} 34 ${my - 4} Z" fill="#7f1d1d" stroke="${ink}" stroke-width="6" stroke-linejoin="round"/>`;
+  } else {
+    s += `<path d="M-26 ${my} Q0 ${my + 18} 26 ${my}" fill="none" stroke="${ink}" stroke-width="8" stroke-linecap="round"/>`;
+  }
+  // curious "?" bubble
+  if (mood === "kepo") { const q = back((local - 0.3) / 0.4); if (q > 0) s += `<g transform="translate(${-R - 34} ${-R + 10}) scale(${q})"><circle r="34" fill="#fff" stroke="${ink}" stroke-width="6"/><text y="16" font-size="46" font-weight="800" text-anchor="middle" fill="${ink}">?</text></g>`; }
+  if (mood === "kaget") { const q = back((local - 0.2) / 0.4); if (q > 0) s += `<g transform="translate(${-R - 30} ${-R + 10}) scale(${q})"><circle r="34" fill="#fde047" stroke="${ink}" stroke-width="6"/><text y="16" font-size="46" font-weight="800" text-anchor="middle" fill="${ink}">!</text></g>`; }
+  return s + `</g>`;
+}
+
+function render(t) {
+  const steps = TL.steps;
+  let i = 0;
+  while (i < steps.length - 1 && t >= steps[i + 1].start) i++;
+  const st = SPEC.steps[i], tm = steps[i], local = t - tm.start;
+  // Default look: the tidy paper layout (SPEC.theme = "dark" keeps the old motion-graphics stage).
+  if (st.mg && SPEC.theme !== "dark") {
+    document.getElementById("v").innerHTML = paperStep(st, i, local, tm, t);
+    return;
+  }
+  const zoom = 1 + 0.04 * Math.min(1, local / Math.max(1, tm.dur));
+  // zoom punch only on the big reveal (one emphasis per scene)
+  const punch = st.big ? 1 + 0.05 * Math.max(0, 1 - Math.abs(local - 0.42) / 0.22) : 1;
+  let s = `<g transform="translate(${W / 2} ${H / 2}) scale(${zoom * punch}) translate(${-W / 2} ${-H / 2})">`;
+  // UI style: a clean paper sheet with a window bar + card, optional sticker.
+  BGHREF = null;
+  if (st.mg) {
+    if (st.bg3d && SPEC.bgBase && SPEC.bgVideo && SPEC.bgVideo.counts[i]) {
+      const f = Math.min(SPEC.bgVideo.counts[i] - 1, Math.floor(local * SPEC.bgVideo.fps));
+      s += `<image href="${SPEC.bgBase}/s${i}/f_${String(f).padStart(4, "0")}.jpg" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice" filter="url(#blur)"/><rect width="${W}" height="${H}" fill="${st.mg === "warm" ? "#1a0c1c" : "#08111f"}" opacity=".62"/>`;
+    } else s += mgStage(t, st.mg === "warm" ? "warm" : "cool");
+    if (st.kinetic) s += kinetic(st.kinetic, local, tm.dur);
+    if (st.iceberg) s += iceberg(st.iceberg, local);
+    if (st.hourglass) s += hourglass(st.hourglass, local, tm.dur);
+    if (st.save) s += saveCard(st.save, local);
+    if (st.window) s += windowBar(st.window, local);
+    if (st.uicard) s += uiCard(st.uicard, local);
+    if (st.compare) s += compareCard(st.compare, local);
+    if (st.flow) s += flowCard(st.flow, local);
+    if (st.timeline) s += timelineCard(st.timeline, local);
+    if (st.notebook) s += notebookCard(st.notebook, local);
+    if (st.schematic) s += schematicCard(st.schematic, local);
+  } else if (st.uicard || st.window || st.compare || st.flow || st.clock || st.timeline || st.notebook) {
+    if (st.bg3d && SPEC.bgBase && SPEC.bgVideo && SPEC.bgVideo.counts[i]) {
+      // living 3D shot: the camera move is in the frames themselves
+      const f = Math.min(SPEC.bgVideo.counts[i] - 1, Math.floor(local * SPEC.bgVideo.fps));
+      BGHREF = `${SPEC.bgBase}/s${i}/f_${String(f).padStart(4, "0")}.jpg`;
+      s += `<image href="${BGHREF}" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/><rect width="${W}" height="${H}" fill="#000" opacity=".06"/><rect width="${W}" height="${H * 0.42}" y="${H * 0.58}" fill="url(#fadeDown)"/>`;
+    } else if (st.bg3d && SPEC.bgBase) {
+      const k = Math.min(1, local / Math.max(1, tm.dur));
+      const z = 1.05 + 0.07 * k, dx = (i % 2 ? 1 : -1) * 36 * (k - 0.5), dy = (i % 3 === 0 ? -1 : 1) * 14 * k;
+      s += `<g transform="translate(${W / 2 + dx} ${H / 2 + dy}) scale(${z}) translate(${-W / 2} ${-H / 2})"><image href="${SPEC.bgBase}/${st.props3d && st.props3d.length ? st.bg3d + "__" + st.props3d.slice(0, 3).join("-") : st.bg3d}.jpg" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/></g><rect width="${W}" height="${H}" fill="#f7f4ee" opacity=".18"/><rect width="${W}" height="${H * 0.42}" y="${H * 0.58}" fill="url(#fadeDown)"/>`;
+    } else s += bg(st.scene && /paper|grid/.test(st.scene) ? st.scene : "paper", H);
+    if (st.window) s += windowBar(st.window, local);
+    if (st.uicard) s += uiCard(st.uicard, local);
+    if (st.compare) s += compareCard(st.compare, local);
+    if (st.flow) s += flowCard(st.flow, local);
+    if (st.clock) s += clockCard(st.clock, local);
+    if (st.timeline) s += timelineCard(st.timeline, local);
+    if (st.notebook) s += notebookCard(st.notebook, local);
+    if (st.sticker) s += sticker(st.sticker, t);
+  } else if (st.panels && st.panels.length >= 2) {
+    const ph = H / 2;
+    st.panels.slice(0, 2).forEach((p, k) => {
+      s += `<svg x="0" y="${k * ph}" width="${W}" height="${ph}" viewBox="0 0 ${W} ${ph}">${panel({ ...p, split: true }, ph, t, local, i + k)}</svg>`;
+    });
+    s += `<rect y="${ph - 6}" width="${W}" height="12" fill="${INK}"/>`;
+  } else s += panel({ ...st, big: !!st.big }, H, t, local, i);
+  s += "</g>";
+  // callout: label + leader line pinned to a 3D prop (follows the camera move)
+  if (st.callout && SPEC.bgVideo && SPEC.bgVideo.anchors && SPEC.bgVideo.anchors[i]) {
+    const fr = SPEC.bgVideo.anchors[i][Math.min(SPEC.bgVideo.anchors[i].length - 1, Math.floor(local * SPEC.bgVideo.fps))] || {};
+    const at = fr[st.callout.target];
+    const a = ease((local - 0.6) / 0.4);
+    if (at && a > 0) {
+      const [x, y] = at, lx = x < W / 2 ? x + 200 : x - 200, ly = (st.big || st.uicard || st.compare) ? Math.min(1360, y + 190) : y - 240;
+      const txt = esc(st.callout.text), tw = [...st.callout.text].length * 18 + 56;
+      const bx = lx < W / 2 ? lx - 20 : lx - tw + 20;
+      s += `<g opacity="${a}"><circle cx="${x}" cy="${y}" r="${16 + 5 * Math.sin(local * 5)}" fill="#34d399" opacity=".25"/><circle cx="${x}" cy="${y}" r="8" fill="#fff"/><path d="M${x} ${y} L${x + (lx - x) * a} ${y + (ly - y) * a}" stroke="#fff" stroke-opacity=".9" stroke-width="3" stroke-linecap="round"/>${(GX = 0, GY = 0, glass(bx, ly - 38, tw, 64, 20))}<text x="${bx + tw / 2}" y="${ly + 4}" font-size="30" font-weight="700" fill="#fff" text-anchor="middle">${txt}</text></g>`;
+    }
+  }
+  if (st.card) s += card(st.card, local);
+  if (st.big) s += big(st.big, local, 430);
+  if (st.save) s += saveCard(st.save, local);
+  s += subtitle({ ...st, speech: tm.speech, tm }, local);
+  s += `<rect x="0" y="0" width="${W}" height="6" fill="#000" opacity=".25"/><rect x="0" y="0" width="${W * Math.min(1, t / TL.total)}" height="6" fill="#34d399"/>`;
+  // quick white flash between steps
+
+  document.getElementById("v").innerHTML = s;
+  fitSubtitle();
+}
+
+window.setup = (spec, timeline) => {
+  SPEC = spec; TL = timeline;
+  CHAR = Object.fromEntries((spec.characters || []).map((c) => [c.id, c]));
+  return document.fonts.ready.then(() => true);
+};
+window.render = render;
+</script>
+</body>
+</html>

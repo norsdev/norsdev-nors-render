@@ -1,0 +1,110 @@
+# Renders an original 2D animated explainer (flat cartoon: characters, cards,
+# big subtitles) for a NORS content item from the Visual department's
+# storyboard. Narration: Gemini TTS via NORS (GitHub OIDC, no keys here).
+name: Render 2D
+
+on:
+  workflow_dispatch:
+    inputs:
+      code: { description: "Content code (CNT-0001) or SAMPLE", required: true }
+
+concurrency:
+  group: render2d-${{ inputs.code }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  CODE: ${{ inputs.code }}
+  NORS_APP_URL: https://nors-command-center.vercel.app
+  PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+  PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+  UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - run: '[[ "$CODE" =~ ^(CNT-[0-9]{4,}|SAMPLE)$ ]] || { echo "bad code"; exit 1; }'
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: ".github\npublic/office/club\npublic/office/people" }
+      - run: .github/scripts/notify.sh RENDERING
+        if: env.CODE != 'SAMPLE'
+        continue-on-error: true
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Tools
+        run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+          cd .github/render2d && npm init -y >/dev/null && npm pkg set type=module && npm i -s playwright@1.49.1
+      - name: Storyboard, narration, timeline
+        run: |
+          export NORS_TOKEN=$(.github/scripts/oidc-token.sh)
+          python3 .github/render2d/prep.py work
+      - uses: actions/cache@v4
+        with: { path: ~/.cache/huggingface, key: whisper-small-v1 }
+      - name: Exact word timing (speech recognition)
+        continue-on-error: true
+        run: |
+          pip install -q faster-whisper==1.1.1
+          python3 .github/render2d/align.py work
+      - name: Real example photos (Wikimedia Commons, free licences)
+        continue-on-error: true
+        run: python3 .github/render2d/images.py work
+      - name: Poster / thumbnail (Nano Banana)
+        continue-on-error: true
+        run: |
+          export NORS_TOKEN=$(.github/scripts/oidc-token.sh)
+          python3 .github/render2d/poster.py work; python3 .github/render2d/broll.py work || true
+      - name: Signature 3D shots (Opus-written three.js scenes)
+        continue-on-error: true
+        run: |
+          if grep -qE '"scene3d"|"full3d"' work/scene.json; then PW_CHANNEL=chrome node .github/render2d/scene3d.mjs work/scene.json work/timeline.json work/s3d 24; fi
+      - name: 3D shots (living camera + people)
+        run: |
+          if python3 -c "import json,sys;sys.exit(0 if any(s.get('bg3d') for s in json.load(open('work/scene.json'))['steps']) else 1)"; then
+            npm i -s --prefix /tmp/t3 three@0.187.0 && mkdir -p node_modules && cp -r /tmp/t3/node_modules/three node_modules/three
+            PW_CHANNEL=chrome node .github/render2d/bgvideo.mjs work/scene.json work/timeline.json work/bgv 12 540 960
+            python3 -c "import json,os;p='work/scene.json';s=json.load(open(p));s['bgBase']='file://'+os.path.abspath('work/bgv');json.dump(s,open(p,'w'))"
+          fi
+      - name: Draw frames
+        run: python3 .github/render2d/mouth.py work && RECORD_WORKERS=4 PW_CHANNEL=chrome node .github/render2d/record.mjs work/scene.json work/timeline.json frames 30
+      - name: Soundtrack (music + sound effects)
+        run: python3 .github/render2d/audio.py work || cp work/narration.wav work/soundtrack.wav
+      - name: Video + voice
+        run: |
+          ffmpeg -y -loglevel error -framerate 30 -i frames/f_%05d.jpg -i work/soundtrack.wav \
+            -vf "hqdn3d=1.2:1.2:3:3,unsharp=5:5:0.45,eq=contrast=1.04:saturation=1.06,vignette=PI/6" \
+            -c:v libx264 -preset medium -crf 17 -profile:v high -pix_fmt yuv420p -movflags +faststart \
+            -c:a aac -b:a 160k -shortest video.mp4
+          ls -la video.mp4
+      - name: Upload to Vercel Blob
+        if: env.CODE != 'SAMPLE'
+        run: |
+          ID=$(.github/scripts/oidc-token.sh)
+          RESP=$(curl -sS -X POST -H "Authorization: Bearer $ID" -H "content-type: application/json" \
+            -d "{\"code\":\"$CODE\"}" "$NORS_APP_URL/api/render-upload-token")
+          UPLOAD_URL=$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("uploadUrl") or "")') || true
+          [ -n "$UPLOAD_URL" ] || { echo "NORS refused the upload: $RESP"; exit 1; }
+          OUT=$(curl -sS --fail-with-body -X PUT -H "x-api-version: 13" -H "x-vercel-blob-access: public" \
+            -H "x-content-type: video/mp4" -H "content-type: video/mp4" --data-binary @video.mp4 "$UPLOAD_URL")
+          echo "VIDEO_URL=$(printf '%s' "$OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["url"])')" >> "$GITHUB_ENV"
+      - run: .github/scripts/notify.sh DONE "$VIDEO_URL"
+        if: env.CODE != 'SAMPLE'
+      - name: Tim Inspeksi (Gemini) — off; the Owner inspects in Approval (set repo variable AI_INSPECTION=on to enable)
+        if: env.CODE != 'SAMPLE' && vars.AI_INSPECTION == 'on'
+        continue-on-error: true
+        run: |
+          ffmpeg -y -loglevel error -i video.mp4 -an -vf "scale=360:640,fps=15" -c:v libx264 -crf 33 -pix_fmt yuv420p insp.mp4
+          python3 -c "import json,base64,os;print(json.dumps({'code':os.environ['CODE'],'video':base64.b64encode(open('insp.mp4','rb').read()).decode()}))" > insp.json
+          for n in 1 2 3; do
+            OUT=$(curl -sS -m 200 -X POST -H "Authorization: Bearer $(.github/scripts/oidc-token.sh)" -H "content-type: application/json" --data @insp.json "$NORS_APP_URL/api/render-inspect")
+            echo "$OUT" | grep -q "\"error\"" && echo "inspect error" || echo "inspect ok"
+            echo "$OUT" | grep -q '"error"' || break
+            sleep 60
+          done
+      - run: .github/scripts/notify.sh FAILED "" "Render 2D gagal. Lihat log run ${{ github.run_id }}."
+        if: failure() && env.CODE != 'SAMPLE'

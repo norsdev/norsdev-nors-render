@@ -1,0 +1,85 @@
+{
+ "Business_Female_01": {
+  "f014_body": {
+   "map": "f014_body_color.jpg",
+   "normal": "f014_body_normal.jpg"
+  },
+  "f014_head": {
+   "map": "f014_head_color.jpg",
+   "normal": "f014_head_normal.jpg"
+  },
+  "f014_opacity": {
+   "map": "f014_opacity_color.png",
+   "alpha": true
+  }
+ },
+ "Business_Female_02": {
+  "f015_body": {
+   "map": "f015_body_color.jpg",
+   "normal": "f015_body_normal.jpg"
+  },
+  "f015_head": {
+   "map": "f015_head_color.jpg",
+   "normal": "f015_head_normal.jpg"
+  },
+  "f015_opacity": {
+   "map": "f015_opacity_color.png",
+   "alpha": true
+  },
+  "f015_glasses": {
+   "normal": "f015_glasses_normal.jpg"
+  }
+ },
+ "Business_Female_03": {
+  "f016_body": {
+   "map": "f016_body_color.jpg",
+   "normal": "f016_body_normal.jpg"
+  },
+  "f016_head": {
+   "map": "f016_head_color.jpg",
+   "normal": "f016_head_normal.jpg"
+  },
+  "f016_opacity": {
+   "map": "f016_opacity_color.png",
+   "alpha": true
+  }
+ },
+ "Business_Male_01": {
+  "m005_body": {
+   "map": "m005_body_color.jpg",
+   "normal": "m005_body_normal.jpg"
+  },
+  "m005_head": {
+   "map": "m005_head_color.jpg",
+   "normal": "m005_head_normal.jpg"
+  },
+  "m005_opacity": {
+   "map": "m005_opacity_color.png",
+   "alpha": true
+  }
+ },
+ "Business_Male_02": {
+  "m008_body": {
+   "map": "m008_body_color.jpg",
+   "normal": "m008_body_normal.jpg"
+  },
+  "m008_head": {
+   "map": "m008_head_color.jpg",
+   "normal": "m008_head_normal.jpg"
+  },
+  "m008_opacity": {
+   "map": "m008_opacity_color.png",
+   "alpha": true
+  }
+ },
+ "Business_Male_04": {
+  "m015_body": {
+   "map": "m015_body_color.jpg",
+   "normal": "m015_body_normal.jpg"
+  },
+  "m015_head": {
+   "map": "m015_head_color.jpg",
+   "normal": "m015_head_normal.jpg"
+  }
+ }
+}

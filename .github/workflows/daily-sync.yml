@@ -1,0 +1,20 @@
+name: Daily sync
+
+# 08:40 WIB: pull views/likes/comments from the platforms, re-balance daily
+# targets from the ranking (weekly), hide obvious spam comments.
+on:
+  schedule:
+    - cron: "23 1 * * *"
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      id-token: write # OIDC instead of a shared token
+    steps:
+      - name: Call NORS
+        run: |
+          ID=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=nors-command-center" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
+          curl -fsS -o /dev/null -w "NORS HTTP %{http_code}\n" --max-time 320 -X POST -H "Authorization: Bearer $ID" "https://nors-command-center.vercel.app/api/agent/sync"

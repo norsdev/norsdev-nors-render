@@ -1,0 +1,32 @@
+name: Crew shift
+
+# The Haiku crew works on its own 4x a day (WIB): new ideas for empty slots,
+# then each routine stage is made and checked. Hard parts go to Claude.
+on:
+  schedule:
+    # Off the busy :00/:30 minutes (GitHub drops scheduled runs under load).
+    - cron: "17 22 * * *" # 05:17 WIB
+    - cron: "43 1 * * *" # 08:43 WIB
+    - cron: "13 4 * * *" # 11:13 WIB
+    - cron: "47 7 * * *" # 14:47 WIB
+    - cron: "19 11 * * *" # 18:19 WIB
+    - cron: "41 14 * * *" # 21:41 WIB
+  workflow_dispatch:
+    inputs:
+      sync: { description: "Run in the request and show steps", required: false, default: "false" }
+
+concurrency:
+  group: crew-shift
+  cancel-in-progress: false
+
+jobs:
+  shift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    permissions:
+      id-token: write
+    steps:
+      - name: Start the crew
+        run: |
+          ID=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=nors-command-center" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
+          curl -sS -o /dev/null -w "NORS HTTP %{http_code}\n" --max-time 320 -X POST -H "Authorization: Bearer $ID" "https://nors-command-center.vercel.app/api/agent/crew${{ inputs.sync == 'true' && '?sync=1' || '' }}"
