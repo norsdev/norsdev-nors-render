@@ -93,7 +93,7 @@ def pexels(query):
     if not key: return None, None
     d = getj("https://api.pexels.com/v1/search?" + urllib.parse.urlencode({"query": query, "per_page": 5, "orientation": "portrait"}), {"Authorization": key})
     for ph in d.get("photos", []):
-        if not rel(query, ph.get("alt", "")): continue
+        if not rel(query, (ph.get("alt") or "") + " " + (ph.get("url") or "").replace("-", " ")): continue
         return ph["src"]["large2x"], f"Foto: {ph.get('photographer', 'Pexels')[:40]} · Pexels"
     return None, None
 
