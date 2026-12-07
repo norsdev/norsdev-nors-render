@@ -4,12 +4,14 @@
 name: Render 2D
 
 on:
+  schedule:
+    - cron: "*/10 * * * *" # pick up queued videos from NORS
   workflow_dispatch:
     inputs:
       code: { description: "Content code (CNT-0001) or SAMPLE", required: true }
 
 concurrency:
-  group: render2d-${{ inputs.code }}
+  group: render2d-${{ inputs.code || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -17,14 +19,28 @@ permissions:
   id-token: write
 
 env:
-  CODE: ${{ inputs.code }}
+  CODE: ${{ inputs.code || needs.claim.outputs.code }}
   NORS_APP_URL: https://nors-command-center.vercel.app
   PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
   PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
   UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
 
 jobs:
+  claim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      code: ${{ steps.c.outputs.code }}
+    steps:
+      - id: c
+        run: |
+          if [ -n "${{ inputs.code }}" ]; then echo "code=${{ inputs.code }}" >> "$GITHUB_OUTPUT"; exit 0; fi
+          ID=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=nors-command-center" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
+          C=$(curl -sS --max-time 30 -X POST -H "Authorization: Bearer $ID" https://nors-command-center.vercel.app/api/render-claim | python3 -c 'import json,sys,re; c=json.load(sys.stdin).get("code") or ""; print(c if re.fullmatch(r"CNT-[0-9]{4,}",c) else "")') || C=""
+          echo "code=$C" >> "$GITHUB_OUTPUT"; echo "claimed: ${C:-none}"
   render:
+    needs: claim
+    if: needs.claim.outputs.code != ''
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
