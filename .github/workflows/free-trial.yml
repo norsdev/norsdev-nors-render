@@ -11,7 +11,7 @@ permissions:
 jobs:
   trial:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 16
     steps:
       - name: Free storyboard, then render
         env:
@@ -20,7 +20,7 @@ jobs:
         run: |
           [[ "$CODE" =~ ^CNT-[0-9]{4,}$ ]] || { echo "bad code"; exit 1; }
           ID=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=nors-command-center" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
-          OUT=$(curl -sS --max-time 320 -X POST -H "Authorization: Bearer $ID" -H "content-type: application/json" -d "{\"code\":\"$CODE\"}" https://nors-command-center.vercel.app/api/agent/free-trial)
+          OUT=$(curl -sS --max-time 820 -X POST -H "Authorization: Bearer $ID" -H "content-type: application/json" -d "{\"code\":\"$CODE\"}" https://nors-command-center.vercel.app/api/agent/free-trial)
           NEW=$(printf '%s' "$OUT" | python3 -c 'import json,sys,re; d=json.load(sys.stdin); c=d.get("code") or ""; print(c if re.fullmatch(r"CNT-[0-9]{4,}",c) else "")') || NEW=""
           printf '%s' "$OUT" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("engine:", d.get("engine"), "steps:", d.get("steps"), "error:", (d.get("error") or "")[:200])' || true
           [ -n "$NEW" ] || exit 1
