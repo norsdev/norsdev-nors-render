@@ -2,3 +2,4 @@ __pycache__/
 work/
 frames/
 *.mp4
+node_modules/

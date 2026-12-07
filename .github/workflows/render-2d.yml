@@ -88,7 +88,7 @@ jobs:
           RESP=$(curl -sS -X POST -H "Authorization: Bearer $ID" -H "content-type: application/json" \
             -d "{\"code\":\"$CODE\"}" "$NORS_APP_URL/api/render-upload-token")
           UPLOAD_URL=$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("uploadUrl") or "")') || true
-          [ -n "$UPLOAD_URL" ] || { echo "NORS refused the upload: $RESP"; exit 1; }
+          [ -n "$UPLOAD_URL" ] || { echo "NORS refused the upload"; exit 1; }
           OUT=$(curl -sS --fail-with-body -X PUT -H "x-api-version: 13" -H "x-vercel-blob-access: public" \
             -H "x-content-type: video/mp4" -H "content-type: video/mp4" --data-binary @video.mp4 "$UPLOAD_URL")
           echo "VIDEO_URL=$(printf '%s' "$OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["url"])')" >> "$GITHUB_ENV"

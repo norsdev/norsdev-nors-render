@@ -45,7 +45,7 @@ for attempt in range(3):
         break
     except Exception as e:
         detail = e.read().decode()[:300] if hasattr(e, "read") else ""
-        print("tts retry", attempt, e, detail)
+        print("tts retry", attempt, type(e).__name__, getattr(e, "code", ""))
         if attempt == 2:
             data = None
             break
