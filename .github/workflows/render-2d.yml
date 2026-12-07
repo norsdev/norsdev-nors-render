@@ -19,7 +19,6 @@ permissions:
   id-token: write
 
 env:
-  CODE: ${{ inputs.code || needs.claim.outputs.code }}
   NORS_APP_URL: https://nors-command-center.vercel.app
   PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
   PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
@@ -42,6 +41,8 @@ jobs:
     needs: claim
     if: needs.claim.outputs.code != ''
     runs-on: ubuntu-latest
+    env:
+      CODE: ${{ needs.claim.outputs.code }}
     timeout-minutes: 240
     steps:
       - run: '[[ "$CODE" =~ ^(CNT-[0-9]{4,}|SAMPLE)$ ]] || { echo "bad code"; exit 1; }'
