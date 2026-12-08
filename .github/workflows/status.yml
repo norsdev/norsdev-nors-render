@@ -1,0 +1,21 @@
+# Daily target status for the NORS operator: numbers only (no titles or business data in public logs).
+name: Target status
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Status
+        run: |
+          ID=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=nors-command-center" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
+          curl -sS --max-time 60 -H "Authorization: Bearer $ID" https://nors-command-center.vercel.app/api/agent/plan | python3 -c '
+          import json,sys
+          d=json.load(sys.stdin)
+          t=d.get("totals",{}); print("date", d.get("date"), "target", t.get("target"), "done", t.get("done"))
+          for a in d.get("accounts",[]):
+              if a.get("dailyTarget"): print(a["platform"], a["code"], "done", a["doneToday"], "/", a["dailyTarget"], "rendering", a["rendering"], "open", a["openSlots"])
+          '
