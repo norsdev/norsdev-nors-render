@@ -1,0 +1,21 @@
+# Owner: delete unfinished draft videos (never published/approved ones) by code.
+name: Delete draft videos
+on:
+  workflow_dispatch:
+    inputs:
+      codes: { description: "Comma separated content codes (CNT-0001,CNT-0002)", required: true }
+permissions:
+  id-token: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Delete
+        env:
+          CODES: ${{ inputs.codes }}
+        run: |
+          [[ "$CODES" =~ ^CNT-[0-9]{4,}(,CNT-[0-9]{4,})*$ ]] || { echo "bad codes"; exit 1; }
+          BODY=$(python3 -c 'import json,os; print(json.dumps({"codes": os.environ["CODES"].split(",")}))')
+          ID=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=nors-command-center" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
+          curl -sS --max-time 120 -X POST -H "Authorization: Bearer $ID" -H "content-type: application/json" -d "$BODY" https://nors-command-center.vercel.app/api/agent/cleanup | python3 -c 'import json,sys; d=json.load(sys.stdin); print("deleted:", [x.get("code") for x in d.get("deleted", d.get("results", []))] if isinstance(d, dict) else d, "error:", d.get("error") if isinstance(d, dict) else "")'
