@@ -24,9 +24,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 7
     permissions:
+      actions: write
       id-token: write
     steps:
       - name: Start the crew
         run: |
           ID=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=nors-command-center" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
           curl -sS -o /dev/null -w "NORS HTTP %{http_code}\n" --max-time 320 -X POST -H "Authorization: Bearer $ID" "https://nors-command-center.vercel.app/api/agent/crew${{ inputs.sync == 'true' && '?sync=1' || '' }}"
+      - name: Start the render queue
+        if: always()
+        continue-on-error: true
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh workflow run render-2d.yml -R "$GITHUB_REPOSITORY" -f code=

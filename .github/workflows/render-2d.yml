@@ -15,6 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
+  actions: write
   contents: read
   id-token: write
 
@@ -125,3 +126,14 @@ jobs:
           done
       - run: .github/scripts/notify.sh FAILED "" "Render 2D gagal. Lihat log run ${{ github.run_id }}."
         if: failure() && env.CODE != 'SAMPLE'
+
+  # Chain: after a render, look for the next queued video right away (GitHub runs
+  # frequent schedules only rarely, so the queue drains itself this way).
+  next:
+    needs: [claim, render]
+    if: always() && needs.claim.outputs.code != '' && needs.claim.outputs.code != 'SAMPLE'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh workflow run render-2d.yml -R "$GITHUB_REPOSITORY" -f code=
