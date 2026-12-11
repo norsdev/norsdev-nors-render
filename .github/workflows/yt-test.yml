@@ -7,6 +7,7 @@ jobs:
     steps:
       - run: pip install -q yt-dlp && sudo apt-get -qq install -y ffmpeg >/dev/null
       - run: |
-          yt-dlp --no-warnings -q --print "%(duration)s %(channel)s" "ytsearch3:Prabowo pidato terbaru" 2>&1 | sed 's/[^ ]* //' | wc -l
-          yt-dlp --no-warnings -f "best[height<=720][ext=mp4]/best[height<=720]" --download-sections "*60-66" -o t.mp4 "ytsearch1:Prabowo pidato terbaru" 2>&1 | tail -3
-          ls -la t.mp4* 2>&1 | tail -2
+          yt-dlp --no-warnings -q --flat-playlist --print "%(id)s" "ytsearch3:Prabowo pidato terbaru" > ids.txt; wc -l ids.txt
+          for id in $(cat ids.txt); do curl -s -o /dev/null -w "thumb %{http_code} %{size_download}\n" "https://i.ytimg.com/vi/$id/maxresdefault.jpg"; done
+          yt-dlp --no-warnings -f "best[height<=720]" --download-sections "*30-36" -o d.mp4 "dmsearch1:Prabowo pidato" 2>&1 | tail -2
+          ls -la d.mp4* 2>&1 | tail -1
