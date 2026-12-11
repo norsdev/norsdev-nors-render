@@ -65,7 +65,9 @@ def dur(path):
     return float(out.strip() or 0)
 
 
-q = subject(); print("b-roll subject:", q)
+if all(st.get("bgv") for st in spec["steps"]):
+    print("b-roll: every scene has its own footage"); sys.exit(0)
+q = subject(); print("b-roll: searching")
 os.makedirs(f"{work}/broll", exist_ok=True)
 clips = []
 for d in search(q)[:8]:
@@ -78,14 +80,15 @@ for d in search(q)[:8]:
         L = dur(dest)
         lic = d.get("licenseurl", ""); who = d.get("creator") or ""
         who = who[0] if isinstance(who, list) else who
-        if L > 20: clips.append((dest, L, f'{d.get("title", d["identifier"])}{" / " + who if who else ""} ({lic})')); print("clip", d["identifier"], round(L), lic)
+        if L > 20: clips.append((dest, L, f'{d.get("title", d["identifier"])}{" / " + who if who else ""} ({lic})')); print("clip ok", round(L))
     except Exception as e:
-        print("clip failed", d.get("identifier"), e)
+        print("clip failed", type(e).__name__)
 if not clips:
     print("no b-roll found"); sys.exit(0)
 
 n = 0
 for i, st in enumerate(spec["steps"]):
+    if st.get("bgv"): continue  # scene already has its own matching footage (footage.py)
     c, L, title = clips[i % len(clips)]
     seg = tl["steps"][i]["dur"] + 0.4
     # spread scenes over the middle 80% of the clip (skip intros, logos and end credits)
