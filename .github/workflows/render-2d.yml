@@ -78,8 +78,11 @@ jobs:
           export NORS_TOKEN=$(.github/scripts/oidc-token.sh)
           python3 .github/render2d/poster.py work
           pip install -q yt-dlp
-          python3 .github/render2d/footage.py work || true
+          # fail closed: if the check step itself crashes, no unchecked photo/poster/footage is used
+          STRIP='import json;p="work/scene.json";s=json.load(open(p));s.pop("poster",None);[st.pop(k,None) for st in s["steps"] for k in ("image","bgv")];json.dump(s,open(p,"w"))'
+          python3 .github/render2d/footage.py work || python3 -c "$STRIP"
           python3 .github/render2d/broll.py work || true
+          python3 .github/render2d/footage.py work verify || python3 -c "$STRIP"
       - name: Signature 3D shots (Opus-written three.js scenes)
         continue-on-error: true
         run: |
