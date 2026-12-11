@@ -748,12 +748,20 @@ function paperBar(dark, label) {
   return `<g transform="translate(44 92)"><rect width="16" height="44" fill="${P_ACC}"/><text x="30" y="36" font-family="'Inter Tight',Poppins,sans-serif" font-size="34" font-weight="900" letter-spacing="2" fill="#ffffff">NORS</text>`
     + `<text x="1000" y="34" text-anchor="end" font-family="'JetBrains Mono',monospace" font-size="24" font-weight="700" fill="#ffffff" opacity=".7">@norscorporation</text></g>`;
 }
+// News (Berita Panas): bigger captions and a visible source label ("Sumber: Kompas").
+const isNews = () => !!SPEC && SPEC.category === "Berita Panas";
+function sourceLabel() {
+  const NEWS_SRC = isNews() ? String(((SPEC.steps || []).find((x) => x.source) || {}).source || "").slice(0, 40) : "";
+  if (!NEWS_SRC) return "";
+  const txt = /^sumber/i.test(NEWS_SRC) ? NEWS_SRC : `Sumber: ${NEWS_SRC}`, w = measure(txt, 32, 800, "'Inter Tight',Poppins,sans-serif", 0) + 48;
+  return `<g transform="translate(44 168)"><rect width="${w}" height="56" rx="10" fill="#000" opacity=".72"/><rect width="10" height="56" fill="${P_ACC}"/><text x="28" y="39" font-family="'Inter Tight',Poppins,sans-serif" font-size="32" font-weight="800" fill="#ffffff">${esc(txt)}</text></g>`;
+}
 // Big captions for sound-off viewers: 2-4 words at a time, the word being spoken lit up.
 function bigCaption(step, local, tm, y, cx) {
   const words = (step.say || "").split(/\s+/).filter(Boolean); if (!words.length) return "";
   const cur = spokenIndex(tm, local, words);
   const start = Math.floor(cur / 3) * 3, chunk = words.slice(start, start + 3);
-  const fs = 74, txt = chunk.join(" ").replace(/[(),"]/g, "");
+  const fs = isNews() ? 92 : 74, txt = chunk.join(" ").replace(/[(),"]/g, "");
   const w = measure(txt, fs, 900, "'Inter Tight',Poppins,sans-serif", -1) * 1.08 + 40;
   const scale = Math.min(1, 900 / w);
   const spans = chunk.map((x, k) => { const on = start + k === cur, done = start + k < cur;
@@ -956,6 +964,7 @@ function paperStep(st, i, local, tm, t) {
   if (SPEC.presenter !== false && edge) s += presenter(st, tm, local, t, S3);
   if (!S3) s += bigCaption(st, local, tm, BOTTOM ? 1010 : edge && SPEC.presenter !== false ? 1540 : 1690, W / 2);
   else if (SPEC.mascot !== false && !S3) s += mascot(st, tm, local, t, dark);
+  s += sourceLabel();
   LIGHT = 0;
   s += `<rect x="0" y="${H - 8}" width="${W * Math.min(1, t / TL.total)}" height="8" fill="${P_ACC}"/>`;
   return s;
