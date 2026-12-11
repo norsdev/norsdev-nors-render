@@ -9,5 +9,6 @@ jobs:
       - run: |
           yt-dlp --no-warnings -q --flat-playlist --print "%(id)s" "ytsearch3:Prabowo pidato terbaru" > ids.txt; wc -l ids.txt
           for id in $(cat ids.txt); do curl -s -o /dev/null -w "thumb %{http_code} %{size_download}\n" "https://i.ytimg.com/vi/$id/maxresdefault.jpg"; done
-          yt-dlp --no-warnings -f "best[height<=720]" --download-sections "*30-36" -o d.mp4 "dmsearch1:Prabowo pidato" 2>&1 | tail -2
+          U=$(curl -s "https://api.dailymotion.com/videos?search=Prabowo%20pidato&fields=url,duration&limit=3&sort=recent" | python3 -c "import json,sys;r=json.load(sys.stdin)['list'];print(r[0]['url'] if r else '')"); echo "dm found ${U:+yes}"
+          yt-dlp --no-warnings -f "best[height<=720]/best" --download-sections "*30-36" -o d.mp4 "$U" 2>&1 | tail -2
           ls -la d.mp4* 2>&1 | tail -1
