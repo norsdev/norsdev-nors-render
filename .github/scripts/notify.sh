@@ -9,6 +9,10 @@ import json, os
 d = {"code": os.environ["CODE"], "status": os.environ["STATUS"]}
 if os.environ["URL"]: d["url"] = os.environ["URL"]
 if os.environ["ERR"]: d["error"] = os.environ["ERR"]
+try:
+    c = open("work/music_credit.txt").read().strip()[:200]
+    if c and d["status"] == "DONE": d["credit"] = c
+except OSError: pass
 print(json.dumps(d))')
 curl -fsS -X POST "${APP%/}/api/render-callback" \
   -H "authorization: Bearer ${TOKEN}" \

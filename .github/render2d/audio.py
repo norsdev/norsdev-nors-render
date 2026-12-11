@@ -46,7 +46,7 @@ print("music:", mood_name, round(root, 1), "Hz", bar, "s/bar")
 def hz(n): return root * 2 ** (n / 12)
 music = f"{work}/music.wav"
 music_ok = False
-import urllib.request
+import urllib.request, urllib.parse
 OK_HOSTS = ("cdn.pixabay.com", "pixabay.com", "cdn.freesound.org", "freesound.org")
 def fetch_audio(url, dest):
     host = url.split("/")[2] if url.startswith("https://") else ""
@@ -61,8 +61,36 @@ try:
         print("music: picked", picked["music"].get("title", ""), picked["music"]["url"])
 except Exception as e:
     print("picked music failed, synth instead:", e)
+# Real music (Owner: the synth bed sounded cheap and the same everywhere). Kevin MacLeod
+# (incompetech.com), CC BY 4.0; the credit goes into the YouTube description via the callback.
+LIB = {
+  "tense":  ["Investigations", "Hidden Agenda", "Crypto", "Unanswered Questions", "Lightless Dawn", "Mistake the Getaway", "Volatile Reaction", "Movement Proposition", "Cipher", "Ouroboros", "Impact Prelude", "Impact Moderato", "Clash Defiant", "Five Armies", "Heroic Age"],
+  "upbeat": ["Funky Chunk", "Pixelland", "Sneaky Snitch", "Life of Riley", "Fluffing a Duck", "Monkeys Spinning Monkeys", "Local Forecast", "Galactic Rap", "Hep Cats", "Brightly Fancy", "Easy Lemon", "Rollin at 5", "Hyperfun", "Severe Tire Damage", "On the Ground"],
+  "calm":   ["Wallpaper", "Inspired", "Carefree", "Daily Beetle", "Dreamer", "Peaceful Desolation", "Healing", "Airport Lounge", "Bossa Antigua", "Gymnopedie No 1", "Meditation Impromptu 01"],
+}
+if not music_ok:
+    cat = str(scene.get("category") or "")
+    moods = ["tense", "tense", "upbeat"] if ("Berita" in cat or "serius" in tones or "kaget" in tones) else ["upbeat", "calm", "tense"] if "semangat" in tones else ["calm", "upbeat", "tense"]
+    seen, order = set(), []
+    for m in moods:  # first-choice mood first, but other moods stay reachable
+        for t in rng.sample(LIB[m], 4):
+            if t not in seen: seen.add(t); order.append(t)
+    for name in order[:8]:
+        try:
+            raw = f"{work}/_lib.mp3"
+            req = urllib.request.Request("https://incompetech.com/music/royalty-free/mp3-royaltyfree/" + urllib.parse.quote(name) + ".mp3", headers={"User-Agent": "NORS-render/1.0 (+https://norscorp.com)"})
+            with urllib.request.urlopen(req, timeout=30) as r, open(raw, "wb") as f: f.write(r.read())
+            start = rng.choice([0, 0, 8, 15])
+            ff(["-ss", str(start), "-i", raw, "-ar", str(SR), "-ac", "2", music])
+            music_ok = True
+            open(f"{work}/music_credit.txt", "w").write(f'"{name}" Kevin MacLeod (incompetech.com). Licensed under Creative Commons: By Attribution 4.0 License http://creativecommons.org/licenses/by/4.0/')
+            print("music: library", name)
+            break
+        except Exception as e:
+            print("music track skipped:", type(e).__name__)
 try:
     if music_ok: raise StopIteration
+    if os.environ.get("NO_SYNTH_MUSIC", "1") == "1" and os.environ.get("CODE") != "SAMPLE": raise StopIteration  # no cheap synth bed
     segs = []
     for i, ch in enumerate(M["prog"]):
         seg = f"{work}/_ch{i}.wav"
