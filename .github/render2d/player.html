@@ -239,7 +239,7 @@ function card(c, local) {
 function big(b, local, cy = 560) {
   const p = back(local / 0.5);
   const len = [...b.text].length;
-  const fs = Math.min(132, Math.floor(760 / (len * 0.6)));
+  const fs = Math.min(96, Math.floor(760 / (len * 0.6)));
   const subLen = b.sub ? [...b.sub].length : 0;
   const w = Math.max(Math.min(940, len * fs * 0.62 + 120), Math.min(940, subLen * 22 + 100), 480);
   const h = b.sub ? 300 : 220;
@@ -350,7 +350,7 @@ function enter(local, x, y) { const a = ease(local / 0.45); GX = x; GY = y + (1 
 
 function big(b, local, cy = 470) {
   const acc = accentOf(b.color), len = [...b.text].length;
-  const fs = Math.min(104, Math.floor(760 / (len * 0.62)));
+  const fs = Math.min(80, Math.floor(760 / (len * 0.62)));
   const w = Math.min(900, Math.max(460, tw(b.text, fs, 0.62) + 120, b.sub ? tw(b.sub, 32, 0.52) + 120 : 0)), h = b.sub ? 214 : 156;
   const { a, tr } = enter(local, W / 2 - w / 2, cy - h / 2);
   return `<g transform="${tr}" opacity="${a}">${glass(0, 0, w, h)}<rect x="0" y="28" width="8" height="${h - 56}" rx="4" fill="${acc}"/>`
@@ -597,7 +597,7 @@ function kinetic(k, local, dur) {
     if (p > 0) s += `<g transform="translate(${W / 2} ${cy}) scale(${p * pulse})"><circle r="150" fill="${col}" fill-opacity=".14"/><circle r="118" fill="${col}" fill-opacity=".22" stroke="${col}" stroke-width="6"/><g color="#fff" transform="scale(3.6)">${ICONS[k.icon]}</g></g>`;
   }
   lines.forEach((l, li) => {
-    const ws = l.split(/\s+/).filter(Boolean), fs = Math.min(140, Math.floor(920 / Math.max(4, l.length * 0.74)));
+    const ws = l.split(/\s+/).filter(Boolean), fs = Math.min(100, Math.floor(920 / Math.max(4, l.length * 0.74)));
     const widths = ws.map((w) => tw(w, fs, 0.72) + fs * 0.32), total = widths.reduce((a, b) => a + b, 0);
     let x = W / 2 - total / 2;
     ws.forEach((w, wi) => {
@@ -761,12 +761,12 @@ function bigCaption(step, local, tm, y, cx) {
   const words = (step.say || "").split(/\s+/).filter(Boolean); if (!words.length) return "";
   const cur = spokenIndex(tm, local, words);
   const start = Math.floor(cur / 3) * 3, chunk = words.slice(start, start + 3);
-  const fs = isNews() ? 92 : 74, txt = chunk.join(" ").replace(/[(),"]/g, "");
+  const fs = 56, txt = chunk.join(" ").replace(/[(),"]/g, "");
   const w = measure(txt, fs, 900, "'Inter Tight',Poppins,sans-serif", -1) * 1.08 + 40;
   const scale = Math.min(1, 900 / w);
   const spans = chunk.map((x, k) => { const on = start + k === cur, done = start + k < cur;
     return `<tspan fill="${on ? P_ACC : "#ffffff"}" opacity="${on || done ? 1 : 0.6}">${esc(x.replace(/[(),"]/g, ""))} </tspan>`; }).join("");
-  return `<g transform="translate(${cx} ${y}) scale(${scale})"><text x="0" y="0" text-anchor="middle" font-family="'Inter Tight',Poppins,sans-serif" font-size="${fs}" font-weight="900" letter-spacing="-1" stroke="#000" stroke-width="10" paint-order="stroke" stroke-linejoin="round">${spans}</text></g>`;
+  return `<g transform="translate(${cx} ${y}) scale(${scale})"><text x="0" y="0" text-anchor="middle" font-family="'Inter Tight',Poppins,sans-serif" font-size="${fs}" font-weight="900" letter-spacing="-1" stroke="#000" stroke-width="8" paint-order="stroke" stroke-linejoin="round">${spans}</text></g>`;
 }
 // The spoken words, typed as they are said (chunks of ~6 words), key word underlined.
 function paperSpoken(step, local, tm, dark, em) {
@@ -793,7 +793,7 @@ function measure(str, fs, weight = 800, family = "'Inter Tight',Poppins,sans-ser
 function paperHeadline(h, local, dark) {
   const words = String(h.text || "").split(/\s+/).filter(Boolean); if (!words.length) return { svg: "", bottom: 300 };
   const em = new Set([].concat(h.em || []).map((x) => String(x).toUpperCase()));
-  const fs = words.join(" ").length > 26 ? 104 : 124, maxW = 992, gap = fs * 0.24;
+  const fs = words.join(" ").length > 26 ? 72 : 86, maxW = 992, gap = fs * 0.24;
   const lines = [[]]; let lw = 0;
   words.forEach((w) => { const ww = measure(w, fs, 900, "'Inter Tight',Poppins,sans-serif", -4) + (em.has(w.toUpperCase()) ? 40 : 0); if (lw + ww > maxW && lines[lines.length - 1].length) { lines.push([]); lw = 0; } lines[lines.length - 1].push({ w, ww }); lw += ww + gap; });
   const ink = dark ? "#ffffff" : P_INK, top = 300 + fs; let s = "", n = 0;
