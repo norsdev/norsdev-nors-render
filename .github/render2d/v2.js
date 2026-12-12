@@ -138,25 +138,17 @@
     if (hit < 0 && !key) hit = ch.findIndex((k) => /\d/.test(all[k]));
     return { ws: ch.map((k) => all[k].replace(/[,;:]$/, "")), hit, age: local - t0, ci };
   }
-  function caption(st, tm, local, cy, opt = {}) {
+  let caption = function (st, tm, local, cy, opt = {}) {
     const c = chunkOf(st, tm, local); if (!c) return "";
-    const f = L.capFont, up = true;
-    const list = c.ws.map((w, k) => ({ t: up ? w.toUpperCase() : w, k }));
-    let { fs, lines } = fit(list, f, opt.max || 140, 104, 2, opt.maxW || MAXW);
-    if (lines.length > 2 || fs < 104) ({ fs, lines } = fit(list, f, 120, 100, 3, opt.maxW || MAXW));
-    const lh = fs * 1.04, bh = lh * lines.length, top = cl(cy - bh / 2, TOP, BOT - bh);
-    const u = c.age / 0.12, sc = u < 1 ? 0.7 + 0.4 * u : Math.max(1, 1.1 - 0.1 * ((c.age - 0.12) / 0.12)); // 70% -> 110% -> 100%
-    const midY = top + bh / 2;
-    const cs = L.capStyle, stroke = cs === "box" ? "" : ` paint-order="stroke" stroke="#000" stroke-width="${Math.round(fs * (cs === "stroke" ? 0.16 : 0.1))}" stroke-linejoin="round"`;
-    let s = `<g transform="translate(${opt.cx ?? CX} ${midY}) scale(${sc.toFixed(3)}) translate(${-(opt.cx ?? CX)} ${-midY})" style="font-family:${FF(f)}" font-weight="${FONTS[f].w}" font-size="${fs}">`;
-    lines.forEach((Ln, li) => { const x0 = (opt.cx ?? CX) - Ln.w / 2, y = top + li * lh + fs * 0.86;
-      if (cs === "box") s += `<rect x="${x0 - 26}" y="${top + li * lh - 4}" width="${Ln.w + 52}" height="${lh + 4}" fill="#0b0b0f" transform="rotate(${li % 2 ? 1 : -1} ${x0 + Ln.w / 2} ${top + li * lh + lh / 2})"/>`;
-      for (const w of Ln.ws) {
-        const isH = w.k === c.hit; let fill = isH ? L.acc : "#ffffff";
-        if (isH && cs === "pill") { s += `<rect x="${x0 + w.x - 18}" y="${top + li * lh + fs * 0.02}" width="${w.w + 36}" height="${fs * 1.0}" rx="${fs * 0.2}" fill="${L.acc}"/>`; fill = onColour(L.acc); }
-        if (isH && cs === "marker") { s += `<rect x="${x0 + w.x - 10}" y="${top + li * lh + fs * 0.5}" width="${w.w + 20}" height="${fs * 0.4}" fill="${L.acc}" transform="rotate(-2 ${x0 + w.x + w.w / 2} ${top + li * lh + fs * 0.7})"/>`; fill = "#ffffff"; }
-        s += `<text x="${(x0 + w.x).toFixed(1)}" y="${y.toFixed(1)}" fill="${fill}"${isH && cs === "pill" ? "" : stroke}${cs === "stroke" ? ' filter="url(#v2sh)"' : ""}>${esc(w.t)}</text>`;
-      } });
+    const f = L.capFont, list = c.ws.slice(0, 3).map((w, k) => ({ t: w.toUpperCase(), k }));
+    // ~5.5-6.5% of frame height per line, max 2 lines
+    const { fs, lines } = fit(list, f, Math.round(0.058 * H), Math.round(0.042 * H), 2, opt.maxW || MAXW);
+    const lh = fs * 1.08, bh = lh * lines.length, top = cl(cy - bh / 2, TOP, BOT - bh);
+    const u = c.age / 0.12, sc = u < 1 ? 0.85 + 0.2 * u : Math.max(1, 1.05 - 0.05 * ((c.age - 0.12) / 0.12));
+    const midY = top + bh / 2, X = opt.cx ?? CX;
+    let s = `<g transform="translate(${X} ${midY}) scale(${sc.toFixed(3)}) translate(${-X} ${-midY})" style="font-family:${FF(f)}" font-weight="${FONTS[f].w}" font-size="${fs}" filter="url(#v2sh)">`;
+    lines.forEach((Ln, li) => { const x0 = X - Ln.w / 2, y = top + li * lh + fs * 0.86;
+      for (const w of Ln.ws) s += `<text x="${(x0 + w.x).toFixed(1)}" y="${y.toFixed(1)}" fill="${w.k === c.hit ? L.acc : "#ffffff"}">${esc(w.t)}</text>`; });
     return s + "</g>";
   }
 
@@ -206,7 +198,7 @@
     full(st, i, tm, local, md, p) {
       let s = media(md, i, local, tm.dur, 0, 0, W, H, { zoom: p.z, freeze: p.freeze });
       const cy = capY();
-      s += `<rect x="0" y="${cy - 420}" width="${W}" height="840" fill="url(#v2band)"/>`;
+      s += `<rect x="0" y="0" width="${W}" height="${H}" fill="url(#v2band)"/>`;
       return s + caption(st, tm, local, cy);
     },
     // split screen: media in one half, colour block with the caption in the other
@@ -232,7 +224,7 @@
     closeup(st, i, tm, local, md, p) {
       let s = media(md, i, local, tm.dur, 0, 0, W, H, { zoom: 1.35 * p.z, fx: (rng(L.seed + i)() - 0.5) * 200 });
       const cy = capY();
-      s += `<rect x="0" y="${cy - 420}" width="${W}" height="840" fill="url(#v2band)"/>`;
+      s += `<rect x="0" y="0" width="${W}" height="${H}" fill="url(#v2band)"/>`;
       return s + caption(st, tm, local, cy);
     },
     // duotone: footage tinted in the palette with giant typography over it
@@ -247,24 +239,19 @@
       const ch = chunkOf(st, tm, local), inv = ((rng(L.seed + i * 3)() < 0.4 ? 1 : 0) + (ch ? ch.ci : 0)) % 2 === 1, bg = inv ? L.acc : L.bg, ink = onColour(bg);
       let s = ground(i, local, bg);
       const keep = L.acc; if (inv) L.acc = ink === "#ffffff" ? "#0b0b0f" : L.bg;
-      s += (L.background === "vector" ? "" : shapes(i, local, bg)) + caption(st, tm, local, H * 0.5, { max: 170 });
+      s += caption(st, tm, local, H * 0.5);
       L.acc = keep; return s;
     },
     // number reveal: counts up, one label
     number(st, i, tm, local, md, p) {
-      const n = p.value ?? "", lab = p.label || "";
-      const inv = rng(L.seed + i * 5)() < 0.5, bg = inv ? L.acc : L.bg, ink = onColour(bg), numC = inv ? ink : L.acc;
-      const m = String(n).match(/^([^0-9]*)([0-9][0-9.,]*)(.*)$/), k = i === 0 ? 1 : ease(local / 0.8);
+      const n = p.value ?? "";
+      const m = String(n).match(/^([^0-9]*)([0-9][0-9.,]*)(.*)$/), k = i === 0 ? 1 : ease(local / 0.7);
       let txt = String(n);
       if (m) { const raw = m[2].replace(/[.,](?=\d{3}\b)/g, ""), v = parseFloat(raw.replace(",", ".")); if (isFinite(v)) { const dec = (raw.split(/[.,]/)[1] || "").length; const cur = (v * k).toFixed(dec); txt = m[1] + (v >= 1000 ? Number(cur).toLocaleString("id-ID") : cur.replace(".", ",")) + m[3]; } }
-      txt = T(txt.slice(0, 9));
-      let fs = 460; while (fs > 150 && mw(T(String(n)), fs, L.display) > MAXW) fs -= 10;
-      const cy = 0.4 * H;
-      let s = `<rect width="${W}" height="${H}" fill="${bg}"/>${L.grain ? `<rect width="${W}" height="${H}" filter="url(#v2grain)" opacity=".2"/>` : ""}`;
-      s += `<text x="${CX}" y="${cy + fs * 0.36}" text-anchor="middle" style="font-family:${FF(L.display)}" font-weight="${FONTS[L.display].w}" font-size="${fs}" fill="${numC}">${esc(txt)}</text>`;
-      if (lab) { const { fs: lf, lines } = fit(words(lab).map((w, j) => ({ t: w, j })), L.body, 76, 72, 2); const a = ease((local - 0.5) / inDur());
-        lines.forEach((Ln, li) => { s += `<text x="${CX}" y="${cy + fs * 0.36 + 120 + li * lf * 1.15}" text-anchor="middle" style="font-family:${FF(L.body)}" font-weight="${FONTS[L.body].w}" font-size="${lf}" fill="${ink}" opacity="${a}">${esc(Ln.ws.map((w) => w.t).join(" "))}</text>`; }); }
-      return s;
+      txt = txt.slice(0, 9).toUpperCase();
+      let fs = Math.round(0.17 * H); while (fs > 120 && mw(String(n).toUpperCase(), fs, L.display) > MAXW) fs -= 8;
+      let s = md ? media(md, i, local, tm.dur, 0, 0, W, H, { zoom: p.z }) + `<rect width="${W}" height="${H}" fill="#000" opacity=".28"/>` : `<rect width="${W}" height="${H}" fill="${L.bg}"/>`;
+      return s + `<text x="${CX}" y="${0.44 * H + fs * 0.35}" text-anchor="middle" style="font-family:${FF(L.display)}" font-weight="${FONTS[L.display].w}" font-size="${fs}" fill="#fff" filter="url(#v2sh)">${esc(txt)}</text>`;
     },
     // list stack: 2-3 items arrive one by one
     list(st, i, tm, local, md, p) {
@@ -337,7 +324,6 @@
   // background treatment for colour areas: vector shapes | paper/grain texture | plain
   function ground(i, local, bg) {
     let s = `<rect width="${W}" height="${H}" fill="${bg}"/>`;
-    if (L.background === "vector") s += shapes(i, local, bg);
     if (L.background === "texture" || L.grain) s += `<rect width="${W}" height="${H}" fill="url(#v2vig)"/><rect width="${W}" height="${H}" filter="url(#v2grain)" opacity=".16"/>`;
     return s;
   }
@@ -382,6 +368,13 @@
     if (c.type === "wipe" && !(c.before && c.after)) c.type = md ? "full" : "type";
     if (MEDIA_COMPS.includes(c.type) && !md) c.type = "type"; // fallback ladder end: colour typography
     if (c.type === prev && c.type !== "full") { if (md) { const alt = MEDIA_COMPS.filter((x) => x !== prev); c.type = alt[i % alt.length]; } }
+    // Owner review: image-led only. No split/pip/duotone cards, no flat data cards; the one
+    // number of a data beat goes over the full-bleed image; plain colour only with no media at all.
+    const numOf = () => { if (num) return num; const it = (c.items || []).map((x) => (typeof x === "object" ? x : { label: x })).find((x) => /\d/.test(String(x.value ?? x.label ?? ""))); return it ? { value: String(it.value ?? String(it.label).match(/[\d.,]+%?/)[0]) + (it.unit && String(it.unit).length <= 2 ? it.unit : "") } : null; };
+    if (["list", "bars", "wipe", "rank", "quiz"].includes(c.type)) { const nn = c.type === "rank" ? { value: "#" + c.n } : numOf(); if (nn) Object.assign(c, { type: "number", value: nn.value }); else c.type = "full"; }
+    if (["split", "pip", "duo", "quote"].includes(c.type)) c.type = rng(L.seed + i * 29)() < 0.6 ? "full" : "closeup";
+    if (!md) c.type = c.type === "number" ? "number" : "type";
+    if (c.type === prev && c.type === "closeup") c.type = "full";
     return (R[i] = c);
   }
 
@@ -391,7 +384,8 @@
     return n % 2 ? { z: 1 + 0.1 * Math.sin(Math.PI * u / 0.45), freeze: undefined } : { z: 1.04, freeze: n * P };
   }
 
-  function sceneSvg(i, local, t) {
+  function sceneSvg(i, local, t, noCap) {
+    if (noCap) { const keep = caption; caption = () => ""; try { return sceneSvg(i, local, t, false); } finally { caption = keep; } }
     const st = SPEC.steps[i], tm = TL.steps[i], md = mediaNear(i), c = compOf(i), pt = pattern(t);
     const p = { ...c, z: pt.z, freeze: pt.freeze !== undefined ? cl(pt.freeze - tm.start, 0, tm.dur) : undefined };
     // number / list / bars / wipe hold at most ~2.2 s, then the step continues as a media or type beat
@@ -440,13 +434,16 @@
     while (i < steps.length - 1 && t >= steps[i + 1].start) i++;
     const st = SPEC.steps[i], local = t - steps[i].start;
     CLIP = 0;
-    const defs = `<defs><linearGradient id="v2band" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset=".5" stop-color="#000" stop-opacity=".42"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>`
-      + `<filter id="v2sh" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#000" flood-opacity=".75"/></filter>`
+    const defs = `<defs><linearGradient id="v2band" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".5"/></linearGradient>`
+      + `<filter id="v2sh" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#000" flood-opacity=".55"/></filter>`
       + `<radialGradient id="v2vig" cx=".5" cy=".45" r=".75"><stop offset="0" stop-color="#fff" stop-opacity=".10"/><stop offset="1" stop-color="#000" stop-opacity=".35"/></radialGradient><filter id="v2whip" x="-10%" y="0" width="120%" height="100%"><feGaussianBlur stdDeviation="40 0"/></filter>`
       + `<filter id="v2grain"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="${Math.floor(t * 12)}"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .9 0"/></filter></defs>`;
-    let s = `<rect width="${W}" height="${H}" fill="${L.bg}"/>` + transition(i, local, sceneSvg(i, local, t));
-    if (L.news) s += newsChrome(i, t);
-    if (L.news && st.face && SPEC.presenter !== false) s += presenterCircle(st, local);
+    let src = ""; if (L.news) for (const x of SPEC.steps) if (x.source) { src = x.source; break; }
+    const showSrc = src && i === Math.min(1, steps.length - 1) && local < 2;
+    let s = `<rect width="${W}" height="${H}" fill="${L.bg}"/>` + transition(i, local, sceneSvg(i, local, t, showSrc));
+    // one text element at a time: the source line replaces the caption for those 2 s
+    if (showSrc) s += `<text x="${M}" y="${BOT}" style="font-family:${FF("Inter")}" font-weight="700" font-size="${Math.round(0.022 * H)}" fill="#d4d4d8" opacity=".85" filter="url(#v2sh)">Sumber: ${esc(src)}</text>`;
+    void newsChrome; void presenterCircle;
     const el = document.getElementById("v"); el.setAttribute("class", "v2"); el.innerHTML = defs + s;
   };
   window.v2Fonts = function (spec) {
