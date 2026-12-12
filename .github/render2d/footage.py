@@ -36,7 +36,7 @@ def check_jpeg(path, title=None):
         tok = subprocess.run([".github/scripts/oidc-token.sh"], capture_output=True, text=True, timeout=30).stdout.strip() or TOKEN
         if not tok: return False
         data = base64.b64encode(open(path, "rb").read()).decode()
-        req = urllib.request.Request(APP + "/api/render-photo-check", data=json.dumps({"title": (title or TITLE)[:300], "jpeg": data}).encode(), method="POST",
+        req = urllib.request.Request(APP + "/api/render-photo-check", data=json.dumps({"title": (title or TITLE)[:300], "jpeg": data, **({"noText": True} if spec.get("renderer") == "v2" else {})}).encode(), method="POST",
                                      headers={"authorization": "Bearer " + tok, "content-type": "application/json"})
         with urllib.request.urlopen(req, timeout=130) as r:
             return json.loads(r.read()).get("ok") is True

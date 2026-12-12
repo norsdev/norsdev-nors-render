@@ -146,7 +146,10 @@
     const lh = fs * 1.08, bh = lh * lines.length, top = cl(cy - bh / 2, TOP, BOT - bh);
     const u = c.age / 0.12, sc = u < 1 ? 0.85 + 0.2 * u : Math.max(1, 1.05 - 0.05 * ((c.age - 0.12) / 0.12));
     const midY = top + bh / 2, X = opt.cx ?? CX;
-    let s = `<g transform="translate(${X} ${midY}) scale(${sc.toFixed(3)}) translate(${-X} ${-midY})" style="font-family:${FF(f)}" font-weight="${FONTS[f].w}" font-size="${fs}" filter="url(#v2sh)">`;
+    // local scrim behind the caption only (legible on bright frames)
+    const sw = Math.max(...lines.map((l) => l.w));
+    let s = `<ellipse cx="${X}" cy="${midY}" rx="${sw * 0.62 + 120}" ry="${bh * 0.75 + 70}" fill="url(#v2scrim)"/>`;
+    s += `<g transform="translate(${X} ${midY}) scale(${sc.toFixed(3)}) translate(${-X} ${-midY})" style="font-family:${FF(f)}" font-weight="${FONTS[f].w}" font-size="${fs}" filter="url(#v2sh)">`;
     lines.forEach((Ln, li) => { const x0 = X - Ln.w / 2, y = top + li * lh + fs * 0.86;
       for (const w of Ln.ws) s += `<text x="${(x0 + w.x).toFixed(1)}" y="${y.toFixed(1)}" fill="${w.k === c.hit ? L.acc : "#ffffff"}">${esc(w.t)}</text>`; });
     return s + "</g>";
@@ -435,7 +438,7 @@
     const st = SPEC.steps[i], local = t - steps[i].start;
     CLIP = 0;
     const defs = `<defs><linearGradient id="v2band" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".5"/></linearGradient>`
-      + `<filter id="v2sh" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#000" flood-opacity=".55"/></filter>`
+      + `<radialGradient id="v2scrim"><stop offset="0" stop-color="#000" stop-opacity=".42"/><stop offset=".6" stop-color="#000" stop-opacity=".22"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient><filter id="v2sh" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#000" flood-opacity=".8"/></filter>`
       + `<radialGradient id="v2vig" cx=".5" cy=".45" r=".75"><stop offset="0" stop-color="#fff" stop-opacity=".10"/><stop offset="1" stop-color="#000" stop-opacity=".35"/></radialGradient><filter id="v2whip" x="-10%" y="0" width="120%" height="100%"><feGaussianBlur stdDeviation="40 0"/></filter>`
       + `<filter id="v2grain"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="${Math.floor(t * 12)}"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .9 0"/></filter></defs>`;
     let src = ""; if (L.news) for (const x of SPEC.steps) if (x.source) { src = x.source; break; }

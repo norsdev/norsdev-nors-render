@@ -191,6 +191,11 @@ if sfx_ok:
             inputs += ["-i", pal_w[0] if rng.random() < 0.7 else pal_w[1]]
             filters.append(f"[{idx}:a]adelay={ms}|{ms}[s{idx}]"); sfx_labels.append(f"[s{idx}]"); idx += 1
         # pop/ding shortly after start if this step reveals a card or a big number
+        v2num = scene.get("renderer") == "v2" and any(ch.isdigit() for ch in str((st.get("number") or {}).get("value") or (st.get("big") or {}).get("text") or ""))
+        if v2num:  # v2 number reveal: a single soft ding, low
+            ms = int((t + 0.25) * 1000); inputs += ["-i", ding]
+            filters.append(f"[{idx}:a]volume=0.45,adelay={ms}|{ms}[s{idx}]"); sfx_labels.append(f"[s{idx}]"); idx += 1
+            continue
         if st.get("big"):
             # riser leads into the reveal, thump + ding when it lands
             for f, at in ((riser, max(0, t + 0.42 - 0.6)), (thump, t + 0.42), (ding, t + 0.5)):

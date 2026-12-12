@@ -118,6 +118,15 @@ jobs:
           tar cf - video.mp4 | openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:k.txt -out test.bin
           openssl pkeyutl -encrypt -pubin -inkey pub.pem -pkeyopt rsa_padding_mode:oaep -in k.txt -out k.bin
           rm -f k.txt; ls -la test.bin
+      - name: Test render upload (encrypted file to NORS Blob tests/; prints the code-based path only)
+        if: env.TEST == '1' && inputs.pubkey != ''
+        continue-on-error: true
+        run: |
+          cat k.bin test.bin > test.pack
+          ID=$(.github/scripts/oidc-token.sh)
+          U=$(curl -sS -X POST -H "Authorization: Bearer $ID" -H "content-type: application/json" -d "{\"code\":\"$CODE\"}" "$NORS_APP_URL/api/render-test-upload" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("uploadUrl") or "")')
+          [ -n "$U" ] || { echo "no test upload url"; exit 1; }
+          curl -sS --fail-with-body -X PUT -H "x-api-version: 13" -H "x-vercel-blob-access: public" -H "x-content-type: application/octet-stream" -H "content-type: application/octet-stream" --data-binary @test.pack "$U" | python3 -c 'import json,sys; print("test file", json.load(sys.stdin)["pathname"])'
       - name: Test render artifact (encrypted)
         if: env.TEST == '1' && inputs.pubkey != ''
         uses: actions/upload-artifact@v4
