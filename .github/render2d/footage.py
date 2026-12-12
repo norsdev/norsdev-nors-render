@@ -20,7 +20,7 @@ UA = {"User-Agent": "NORS-render/1.0"}
 PEXELS = os.environ.get("PEXELS_API_KEY", ""); PIXABAY = os.environ.get("PIXABAY_API_KEY", "")
 
 
-T0 = time.time(); BUDGET = 900  # whole footage step: 15 min max
+T0 = time.time(); BUDGET = 1500 if spec.get("renderer") == "v2" else 900  # whole footage step
 
 
 def local(src):
@@ -134,7 +134,7 @@ def scene_footage(i, st):
         cands = [v for v in search(" ".join(q.split()[:2]), seg, lang) if v["id"] not in used][:3]
     print("scene", i, "candidates", len(cands))
     for v in cands:
-        if time.time() - T0 > BUDGET: return
+        if time.time() - T0 > BUDGET: print("scene", i, "time budget"); return
         clip = f"{work}/foot/c{i}.mp4"
         r = subprocess.run(["curl", "-sSL", "--fail", "-m", "120", "-A", UA["User-Agent"], "-o", clip, v["url"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if r.returncode or not os.path.exists(clip): print("scene", i, "download failed"); continue
@@ -150,7 +150,7 @@ def scene_footage(i, st):
         frames = sorted(os.listdir(d))
         if len(frames) < FPS: continue
         ok = True
-        for k in sorted({0, len(frames) // 2, len(frames) - 1}):
+        for k in ([len(frames) // 2] if spec.get("renderer") == "v2" else sorted({0, len(frames) // 2, len(frames) - 1})):  # v2: short stock clips, one check
             probe = f"{work}/foot/p{i}_{k}.jpg"
             if not (as_jpeg(f"{d}/{frames[k]}", probe) and check_jpeg(probe, f"{TITLE} — adegan: {st.get('say') or q}", q)): ok = False; break
         if not ok:
