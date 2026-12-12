@@ -76,7 +76,7 @@ def pexels(q, seg):
 
 def pixabay(q, seg, lang="en"):
     if not PIXABAY: return []
-    d = getj("https://pixabay.com/api/videos/?" + urllib.parse.urlencode({"key": PIXABAY, "q": q[:100], "per_page": 15, "safesearch": "true", "lang": lang}))
+    d = getj("https://pixabay.com/api/videos/?" + urllib.parse.urlencode({"key": PIXABAY, "q": q[:100], "per_page": 15, "safesearch": "true", "lang": lang, "video_type": "film"}))
     out = []
     for h in d.get("hits", []):
         if not (seg <= (h.get("duration") or 0) <= 120): continue
