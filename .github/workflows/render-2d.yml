@@ -10,11 +10,11 @@ on:
     inputs:
       code: { description: "Content code (CNT-0001), SAMPLE, or empty = next queued", required: false, default: "" }
       test: { description: "Test render: no status report, no upload, no queue chain; video kept as a run artifact", type: boolean, required: false, default: false }
-      renderer: { description: "Force a renderer for a test render (v2)", required: false, default: "" }
+      renderer: { description: "Force a renderer for a test render (v2, remotion)", required: false, default: "" }
       pubkey: { description: "Test render: base64 RSA public key (PEM); the artifact is encrypted to it (public repo)", required: false, default: "" }
 
 concurrency:
-  group: render2d-${{ inputs.code || github.run_id }}
+  group: render2d-${{ inputs.code || github.run_id }}${{ inputs.renderer == 'remotion' && '-remotion' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -30,6 +30,7 @@ env:
 
 jobs:
   claim:
+    if: ${{ !(inputs.test && inputs.renderer == 'remotion') }} # Remotion tests run in their own job below
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -158,6 +159,69 @@ jobs:
           done
       - run: .github/scripts/notify.sh FAILED "" "Render 2D gagal. Lihat log run ${{ github.run_id }}."
         if: failure() && env.CODE != 'SAMPLE' && env.TEST != '1'
+
+  # Test only (Owner has not switched production): the Remotion renderer in remotion/.
+  # Needs code + pubkey; never claims from the queue, never reports, uploads or chains.
+  remotion:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.test && inputs.renderer == 'remotion' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CODE: ${{ inputs.code }}
+    steps:
+      - run: '[[ "$CODE" =~ ^(CNT-[0-9]{4,}|SAMPLE)$ ]] || { echo "bad code"; exit 1; }'
+      - env: { PUBKEY: "${{ inputs.pubkey }}" }
+        run: '[ -n "$PUBKEY" ] || { echo "pubkey required"; exit 1; }'
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: ".github\nremotion" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: remotion/package-lock.json }
+      - name: Tools
+        run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+          pip install -q numpy==2.2.6
+          cd remotion && npm ci --no-audit --no-fund
+      - name: Storyboard, narration, timeline
+        env: { RENDERER: v2 }
+        run: |
+          export NORS_TOKEN=$(.github/scripts/oidc-token.sh)
+          python3 .github/render2d/prep.py work
+      - uses: actions/cache@v4
+        with: { path: ~/.cache/huggingface, key: whisper-small-v1 }
+      - name: Exact word timing (speech recognition)
+        continue-on-error: true
+        run: |
+          pip install -q faster-whisper==1.1.1
+          python3 .github/render2d/align.py work
+      - name: Footage (Pixabay only, relevant and sharp)
+        continue-on-error: true
+        run: python3 remotion/scripts/pixabay.py work remotion/public/job
+      - name: Music (Kevin MacLeod, CC BY 4.0)
+        continue-on-error: true
+        run: python3 remotion/scripts/music.py work remotion/public/job
+      - name: Sound effects (synthesized) and composition input
+        run: |
+          python3 remotion/scripts/sfx.py remotion/public/sfx
+          python3 remotion/scripts/build_props.py work remotion/public/job
+      - name: Render (one composition)
+        working-directory: remotion
+        run: |
+          npx remotion browser ensure
+          R="npx remotion render src/index.ts NorsShort out/video.mp4 --props=public/job/props.json --gl=swangle --concurrency=4 --log=error"
+          $R || { python3 -c "import json;p='public/job/props.json';d=json.load(open(p));d['lightLeaks']=False;json.dump(d,open(p,'w'))"; echo "retry without light leaks"; $R; }
+          mv out/video.mp4 ../video.mp4
+          ffprobe -v error -show_entries format=duration:stream=codec_name,width,height,r_frame_rate -of compact ../video.mp4
+      - name: Encrypt test render (public repo; only the holder of the private key can open it)
+        env: { PUBKEY: "${{ inputs.pubkey }}" }
+        run: |
+          printf '%s' "$PUBKEY" | base64 -d > pub.pem
+          openssl rand -hex 32 > k.txt
+          tar cf - video.mp4 | openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:k.txt -out test.bin
+          openssl pkeyutl -encrypt -pubin -inkey pub.pem -pkeyopt rsa_padding_mode:oaep -in k.txt -out k.bin
+          rm -f k.txt video.mp4; ls -la test.bin
+      - name: Test render artifact (encrypted)
+        uses: actions/upload-artifact@v4
+        with: { name: test-render, path: "test.bin\nk.bin", retention-days: 1 }
 
   # Chain: after a render, look for the next queued video right away (GitHub runs
   # frequent schedules only rarely, so the queue drains itself this way).
