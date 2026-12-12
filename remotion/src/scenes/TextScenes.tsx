@@ -93,7 +93,13 @@ export const Kinetic: React.FC<SceneProps> = ({s, look, seed}) => {
 	const {fps} = useVideoConfig();
 	const {hook, d, punch} = useHook(s);
 	const k = (s.step as any).kinetic ?? {};
-	const lines: string[] = (Array.isArray(k.lines) && k.lines.length ? k.lines : [lineOf(s.step).text]).map(String).slice(0, 3);
+	const balanced = (t: string) => {
+		const w = t.split(' ');
+		const n = w.length <= 3 ? 1 : w.length <= 6 ? 2 : 3;
+		const per = Math.ceil(w.length / n);
+		return Array.from({length: n}, (_, i) => w.slice(i * per, (i + 1) * per).join(' ')).filter(Boolean);
+	};
+	const lines: string[] = (Array.isArray(k.lines) && k.lines.length ? k.lines : balanced(lineOf(s.step).text)).map(String).slice(0, 3);
 	const em: string[] = (k.em ?? lineOf(s.step).em).map(String);
 	const icon = k.icon || iconFor(lines.join(' '));
 	const bad = Boolean(k.bad);

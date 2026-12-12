@@ -34,7 +34,8 @@ export const Stage: React.FC<{s: Planned; look: Look; seed: string; children: Re
 		<AbsoluteFill style={{overflow: 'hidden'}}>
 			<Backdrop look={look} t={s.from + frame} seed={seed + ':' + (s.index % 3)} shade={shade ?? (s.index % 2 ? 0.55 : 0)} />
 			{s.footage && s.kind !== 'footage' ? <DimFootage s={s} look={look} /> : null}
-			{children}
+			{/* slow camera push on every designed scene, so nothing sits perfectly still */}
+			<AbsoluteFill style={{transform: `scale(${interpolate(frame, [0, s.seqDur], [1, 1.035], clamp)})`, transformOrigin: `50% ${s.index % 2 ? 40 : 55}%`}}>{children}</AbsoluteFill>
 		</AbsoluteFill>
 	);
 };

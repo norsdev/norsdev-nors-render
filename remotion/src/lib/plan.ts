@@ -45,7 +45,7 @@ export function kindOf(step: Step, hasFootage: boolean): Kind {
 	if (comp === 'quiz' && has(step, 'quiz')) return 'quiz';
 	if (comp === 'wipe' && has(step, 'wipe')) return 'split';
 	if (hasFootage) return 'footage';
-	if (has(step, 'kinetic')) return 'kinetic';
+	if (has(step, 'kinetic') || comp === 'type') return 'kinetic';
 	if (has(step, 'image')) return 'fact';
 	return 'statement';
 }
