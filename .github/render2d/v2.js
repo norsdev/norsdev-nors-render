@@ -168,6 +168,11 @@
     if (st.bgimg) return { kind: "p", src: st.bgimg };
     return null;
   }
+  function mediaNear(i) {
+    const own = mediaOf(SPEC.steps[i]); if (own) return own;
+    for (let d = 1; d < SPEC.steps.length; d++) for (const j of [i - d, i + d]) { const m = j >= 0 && j < SPEC.steps.length ? mediaOf(SPEC.steps[j]) : null; if (m) return { ...m, borrowed: true }; }
+    return null;
+  }
   function frameOf(v, local) { // ping-pong instead of freezing on the last frame
     const n = v.count, f = Math.floor(Math.max(0, local) * (v.fps || 30));
     if (n <= 1 || f < n) return cl(f, 0, n - 1);
@@ -239,7 +244,7 @@
     },
     // giant kinetic typography on colour (no media needed)
     type(st, i, tm, local, md, p) {
-      const inv = rng(L.seed + i * 3)() < 0.4, bg = inv ? L.acc : L.bg, ink = onColour(bg);
+      const ch = chunkOf(st, tm, local), inv = ((rng(L.seed + i * 3)() < 0.4 ? 1 : 0) + (ch ? ch.ci : 0)) % 2 === 1, bg = inv ? L.acc : L.bg, ink = onColour(bg);
       let s = ground(i, local, bg);
       const keep = L.acc; if (inv) L.acc = ink === "#ffffff" ? "#0b0b0f" : L.bg;
       s += (L.background === "vector" ? "" : shapes(i, local, bg)) + caption(st, tm, local, H * 0.5, { max: 170 });
@@ -354,9 +359,10 @@
   function compOf(i) {
     if (!R) R = [];
     if (R[i]) return R[i];
-    const st = SPEC.steps[i], md = mediaOf(st), prev = i ? compOf(i - 1).type : "";
+    const st = SPEC.steps[i], md = mediaNear(i), prev = i ? compOf(i - 1).type : "";
     const c = st.comp && typeof st.comp === "object" ? { ...st.comp } : typeof st.comp === "string" ? { type: st.comp } : {};
-    const num = st.number && st.number.value ? st.number : st.big && st.big.text && String(st.big.text).length <= 9 ? { value: st.big.text, label: st.big.sub } : null;
+    let num = st.number && st.number.value ? st.number : st.big && st.big.text && String(st.big.text).length <= 9 ? { value: st.big.text, label: st.big.sub } : null;
+    if (num && !/\d/.test(String(num.value))) num = null; // a word is not a number beat
     if (c.type === "quote") c.type = "type";
     if (!C[c.type]) {
       if (st.rank != null) Object.assign(c, { type: "rank", n: st.rank, text: st.rankText });
@@ -386,8 +392,15 @@
   }
 
   function sceneSvg(i, local, t) {
-    const st = SPEC.steps[i], tm = TL.steps[i], md = mediaOf(st), c = compOf(i), pt = pattern(t);
+    const st = SPEC.steps[i], tm = TL.steps[i], md = mediaNear(i), c = compOf(i), pt = pattern(t);
     const p = { ...c, z: pt.z, freeze: pt.freeze !== undefined ? cl(pt.freeze - tm.start, 0, tm.dur) : undefined };
+    // number / list / bars / wipe hold at most ~2.2 s, then the step continues as a media or type beat
+    // (visual change every 1.5-3 s); the caption carries the rest of the sentence
+    const HOLD = { number: 1.8, wipe: 2.6, bars: 2.6, list: 2.8, rank: 2.2 };
+    if (HOLD[c.type] && local > Math.max(HOLD[c.type], (tm.speech || tm.dur) * 0.6) && tm.dur - local > 0.6) {
+      const alt = md ? (md.borrowed ? "duo" : "full") : "type";
+      return C[alt](st, i, tm, local, md, p);
+    }
     return C[c.type](st, i, tm, local, md, p);
   }
 
