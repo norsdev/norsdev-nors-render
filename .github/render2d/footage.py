@@ -29,14 +29,14 @@ def local(src):
     return src if src.startswith("https://") else ""
 
 
-def check_jpeg(path, title=None):
+def check_jpeg(path, title=None, scene=""):
     """True only when NORS says the picture is safe and fits the topic."""
     try:
         # a fresh OIDC token per check: this step can outlast one token
         tok = subprocess.run([".github/scripts/oidc-token.sh"], capture_output=True, text=True, timeout=30).stdout.strip() or TOKEN
         if not tok: return False
         data = base64.b64encode(open(path, "rb").read()).decode()
-        req = urllib.request.Request(APP + "/api/render-photo-check", data=json.dumps({"title": (title or TITLE)[:300], "jpeg": data, **({"noText": True} if spec.get("renderer") == "v2" else {})}).encode(), method="POST",
+        req = urllib.request.Request(APP + "/api/render-photo-check", data=json.dumps({"title": (title or TITLE)[:300], "jpeg": data, **({"noText": True, **({"scene": scene[:200]} if scene else {})} if spec.get("renderer") == "v2" else {})}).encode(), method="POST",
                                      headers={"authorization": "Bearer " + tok, "content-type": "application/json"})
         with urllib.request.urlopen(req, timeout=130) as r:
             return json.loads(r.read()).get("ok") is True
@@ -152,7 +152,7 @@ def scene_footage(i, st):
         ok = True
         for k in sorted({0, len(frames) // 2, len(frames) - 1}):
             probe = f"{work}/foot/p{i}_{k}.jpg"
-            if not (as_jpeg(f"{d}/{frames[k]}", probe) and check_jpeg(probe, f"{TITLE} — adegan: {st.get('say') or q}")): ok = False; break
+            if not (as_jpeg(f"{d}/{frames[k]}", probe) and check_jpeg(probe, f"{TITLE} — adegan: {st.get('say') or q}", q)): ok = False; break
         if not ok:
             for f in frames: os.remove(f"{d}/{f}")
             print("scene", i, "footage rejected"); continue
