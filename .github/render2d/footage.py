@@ -125,6 +125,9 @@ def scene_footage(i, st):
     if not q or i >= len(tl.get("steps", [])): return
     seg = tl["steps"][i]["dur"] + 0.4
     cands = [v for v in search(q, seg) if v["id"] not in used][:3]
+    if not cands and len(q.split()) > 2:  # loose retry: the first two words (subject + action)
+        cands = [v for v in search(" ".join(q.split()[:2]), seg) if v["id"] not in used][:3]
+    print("scene", i, "candidates", len(cands))
     for v in cands:
         if time.time() - T0 > BUDGET: return
         clip = f"{work}/foot/c{i}.mp4"
@@ -150,6 +153,7 @@ def scene_footage(i, st):
         return
 
 
+print("keys", int(bool(PEXELS)), int(bool(PIXABAY)))
 try:
     for i, st in enumerate(spec.get("steps", [])):
         try: scene_footage(i, st)
