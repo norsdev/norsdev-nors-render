@@ -20,7 +20,7 @@ def post(path, body):
 if os.environ["CODE"] == "SAMPLE":  # engine test without touching content
     spec = json.load(open(os.path.join(os.path.dirname(__file__), "sample.json")))
 else:
-    raw, _ = post("/api/render-scene", {"code": os.environ["CODE"]})
+    raw, _ = post("/api/render-scene", {"code": os.environ["CODE"], **({"enrich": True} if os.environ.get("RENDERER") == "v2" else {})})
     spec = json.loads(raw)
 scene = spec["scene"]
 steps = scene.get("steps") or []
