@@ -12,7 +12,13 @@ p = f"{work}/scene.json"
 scene = json.load(open(p))
 os.makedirs(f"{work}/img", exist_ok=True)
 UA = {"User-Agent": "NORS-video-renderer/1.0 (educational explainer videos)"}
-OK = re.compile(r"^(cc0|public domain|pd|cc by(-sa)? ?[0-9.]*)", re.I)
+# commercial-safe licences only: CC0 / public domain / CC BY / CC BY-SA (never NC or ND)
+OK_RE = re.compile(r"^(cc0( 1\.0)?|public domain|pd|pdm|cc[ -]by( |-sa ?)?[0-9.]*( [a-z]{2,3})?)$", re.I)
+class _Ok:
+    def match(self, lic):
+        l = (lic or "").strip()
+        return bool(OK_RE.match(l)) and not re.search(r"\bnc\b|-nc|\bnd\b|-nd", l, re.I)
+OK = _Ok()
 
 
 def get(url, tries=3):
@@ -177,31 +183,29 @@ def nasa(query):  # NASA Image Library (generally public domain)
 
 ART = re.compile(r"lukisan|painting|potret|portrait|abad|century|kuno|ancient|sejarah|history|arca|statue|peta lama|old map|museum|artefak|artifact|raja|king|kerajaan|kolonial|colonial", re.I)
 def pick(i, im):
-    """Specific subjects (wiki) first go to Wikipedia's lead photo; otherwise rotate the order of
-    the sources per scene so a video mixes stock, archive and encyclopedic photos."""
+    """Allowed sources only (licensing): Wikipedia lead photo / Wikimedia Commons (CC0, PD, CC BY,
+    CC BY-SA with attribution), Pexels and Pixabay (free commercial licences)."""
     q = im.get("query") or im.get("wiki")
     if im.get("wiki"):
         try:
             url, credit = wiki_lead(im["wiki"])
             if url: yield url, credit
-        except Exception as e: print("wikipedia failed", e)
-    stock = [pexels, unsplash, pixabay, openverse]
-    k = i % len(stock); stock = stock[k:] + stock[:k]
-    archive = [met, aic, cleveland, loc]
-    k = i % len(archive); archive = archive[k:] + archive[:k]
-    # history/art subjects go to museum and library archives first; space to NASA
-    srcs = ([nasa] if SPACE.search(q) else []) + (archive + stock if ART.search(q) else stock + archive) + [find]
-    for f in srcs:
+        except Exception as e: print("wikipedia failed", type(e).__name__)
+    stock = [pexels, pixabay]
+    if i % 2: stock.reverse()
+    for f in stock + [find]:
         try:
             url, credit = f(q)
             if url: yield url, credit
-            if url and OV_THUMB.get(url): yield OV_THUMB[url], credit
-        except Exception as e: print(f.__name__, "failed", e)
-
+        except Exception as e: print(f.__name__, "failed", type(e).__name__)
 
 n = 0
+V2 = scene.get("renderer") == "v2"
 for i, st in enumerate(scene.get("steps", [])):
     im = st.get("image")
+    # v2 fallback ladder: every step gets a licensed still for when its footage is missing
+    if V2 and not isinstance(im, dict) and st.get("footageQuery"):
+        im = st["image"] = {"query": str(st["footageQuery"])[:100], "fallback": True}
     if not isinstance(im, dict) or not (im.get("query") or im.get("wiki") or im.get("url")):
         continue
     # Product videos: the Owner's own product photo (NORS Blob storage only), no credit line.
@@ -215,7 +219,7 @@ for i, st in enumerate(scene.get("steps", [])):
             im["src"], im["credit"] = pathlib.Path(path).resolve().as_uri(), ""
             n += 1
         except Exception as e:
-            print("product photo failed", e); st.pop("image", None)
+            print("product photo failed", type(e).__name__); st.pop("image", None)
         continue
     try:
         path = os.path.abspath(f"{work}/img/s{i}.jpg"); done = False
@@ -224,13 +228,13 @@ for i, st in enumerate(scene.get("steps", [])):
                 data = get(url)
                 if len(data) < 20000: continue  # too small / error page
                 open(path, "wb").write(data); done = True; break
-            except Exception as e: print("download failed", url[:80], e)
+            except Exception as e: print("download failed", type(e).__name__)
         if not done:
-            print("no free photo for", im.get("wiki") or im.get("query")); st.pop("image"); continue
+            print("scene", i, "no free photo"); st.pop("image"); continue
         im["src"], im["credit"] = pathlib.Path(path).resolve().as_uri(), credit
-        print("photo", i, credit)
+        print("photo", i)
         n += 1
     except Exception as e:
-        print("image failed", im.get("query"), e); st.pop("image", None)
+        print("image failed", i, type(e).__name__); st.pop("image", None)
 json.dump(scene, open(p, "w"))
 print("photos", n)

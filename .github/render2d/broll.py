@@ -1,3 +1,5 @@
+# Licensing: only items with an explicit public-domain / CC licence (no NC/ND); the credit is
+# stored per step (st.bgv.credit) for the YouTube description.
 # Moving backgrounds (b-roll): real footage about the video's subject behind every scene,
 # instead of a flat colour. Searches Internet Archive (no key needed), downloads a couple of
 # videos, and cuts a different stretch for each scene into frames (st.bgv = {dir, fps, count}).
@@ -102,7 +104,7 @@ for i, st in enumerate(spec["steps"]):
     for j, f in enumerate(files): os.rename(f"{d}/{f}", f"{d}/g_{j:04d}.jpg")
     for j in range(len(files)): os.rename(f"{d}/g_{j:04d}.jpg", f"{d}/f_{j:04d}.jpg")
     if files:
-        st["bgv"] = {"dir": pathlib.Path(d).resolve().as_uri(), "fps": FPS, "count": len(files)}; n += 1
+        st["bgv"] = {"dir": pathlib.Path(d).resolve().as_uri(), "fps": FPS, "count": len(files), "credit": title[:160] + " / Internet Archive"}; n += 1
 spec["brollSubject"] = q
 spec["brollCredit"] = "Footage: " + "; ".join(t[:120] for _, _, t in clips) + " via Internet Archive"
 json.dump(spec, open(p, "w"))

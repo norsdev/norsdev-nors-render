@@ -9,6 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       code: { description: "Content code (CNT-0001), SAMPLE, or empty = next queued", required: false, default: "" }
+      test: { description: "Test render: no status report, no upload, no queue chain; video kept as a run artifact", type: boolean, required: false, default: false }
+      renderer: { description: "Force a renderer for a test render (v2)", required: false, default: "" }
+      pubkey: { description: "Test render: base64 RSA public key (PEM); the artifact is encrypted to it (public repo)", required: false, default: "" }
 
 concurrency:
   group: render2d-${{ inputs.code || github.run_id }}
@@ -44,13 +47,15 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CODE: ${{ needs.claim.outputs.code }}
+      TEST: ${{ inputs.test && '1' || '' }}
+      RENDERER: ${{ inputs.renderer }}
     timeout-minutes: 240
     steps:
       - run: '[[ "$CODE" =~ ^(CNT-[0-9]{4,}|SAMPLE)$ ]] || { echo "bad code"; exit 1; }'
       - uses: actions/checkout@v4
         with: { sparse-checkout: ".github\npublic/office/club\npublic/office/people" }
       - run: .github/scripts/notify.sh RENDERING
-        if: env.CODE != 'SAMPLE'
+        if: env.CODE != 'SAMPLE' && env.TEST != '1'
         continue-on-error: true
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
@@ -69,7 +74,7 @@ jobs:
         run: |
           pip install -q faster-whisper==1.1.1
           python3 .github/render2d/align.py work
-      - name: Real example photos (Wikimedia Commons, free licences)
+      - name: Licensed photos (Wikimedia Commons, Pexels, Pixabay)
         continue-on-error: true
         run: python3 .github/render2d/images.py work
       - name: Poster / thumbnail (Nano Banana)
@@ -77,7 +82,6 @@ jobs:
         run: |
           export NORS_TOKEN=$(.github/scripts/oidc-token.sh)
           python3 .github/render2d/poster.py work
-          pip install -q yt-dlp
           # fail closed: if the check step itself crashes, no unchecked photo/poster/footage is used
           STRIP='import json;p="work/scene.json";s=json.load(open(p));s.pop("poster",None);[st.pop(k,None) for st in s["steps"] for k in ("image","bgv")];json.dump(s,open(p,"w"))'
           python3 .github/render2d/footage.py work || python3 -c "$STRIP"
@@ -105,8 +109,21 @@ jobs:
             -c:v libx264 -preset medium -crf 17 -profile:v high -pix_fmt yuv420p -movflags +faststart \
             -c:a aac -b:a 160k -shortest video.mp4
           ls -la video.mp4
+      - name: Encrypt test render (public repo; only the holder of the private key can open it)
+        if: env.TEST == '1' && inputs.pubkey != ''
+        env: { PUBKEY: "${{ inputs.pubkey }}" }
+        run: |
+          printf '%s' "$PUBKEY" | base64 -d > pub.pem
+          openssl rand -hex 32 > k.txt
+          tar cf - video.mp4 | openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:k.txt -out test.bin
+          openssl pkeyutl -encrypt -pubin -inkey pub.pem -pkeyopt rsa_padding_mode:oaep -in k.txt -out k.bin
+          rm -f k.txt; ls -la test.bin
+      - name: Test render artifact (encrypted)
+        if: env.TEST == '1' && inputs.pubkey != ''
+        uses: actions/upload-artifact@v4
+        with: { name: test-render, path: "test.bin\nk.bin", retention-days: 1 }
       - name: Upload to Vercel Blob
-        if: env.CODE != 'SAMPLE'
+        if: env.CODE != 'SAMPLE' && env.TEST != '1'
         run: |
           ID=$(.github/scripts/oidc-token.sh)
           RESP=$(curl -sS -X POST -H "Authorization: Bearer $ID" -H "content-type: application/json" \
@@ -117,9 +134,9 @@ jobs:
             -H "x-content-type: video/mp4" -H "content-type: video/mp4" --data-binary @video.mp4 "$UPLOAD_URL")
           echo "VIDEO_URL=$(printf '%s' "$OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["url"])')" >> "$GITHUB_ENV"
       - run: .github/scripts/notify.sh DONE "$VIDEO_URL"
-        if: env.CODE != 'SAMPLE'
+        if: env.CODE != 'SAMPLE' && env.TEST != '1'
       - name: Tim Inspeksi (Gemini) — off; the Owner inspects in Approval (set repo variable AI_INSPECTION=on to enable)
-        if: env.CODE != 'SAMPLE' && vars.AI_INSPECTION == 'on'
+        if: env.CODE != 'SAMPLE' && env.TEST != '1' && vars.AI_INSPECTION == 'on'
         continue-on-error: true
         run: |
           ffmpeg -y -loglevel error -i video.mp4 -an -vf "scale=360:640,fps=15" -c:v libx264 -crf 33 -pix_fmt yuv420p insp.mp4
@@ -131,13 +148,13 @@ jobs:
             sleep 60
           done
       - run: .github/scripts/notify.sh FAILED "" "Render 2D gagal. Lihat log run ${{ github.run_id }}."
-        if: failure() && env.CODE != 'SAMPLE'
+        if: failure() && env.CODE != 'SAMPLE' && env.TEST != '1'
 
   # Chain: after a render, look for the next queued video right away (GitHub runs
   # frequent schedules only rarely, so the queue drains itself this way).
   next:
     needs: [claim, render]
-    if: always() && needs.claim.outputs.code != '' && needs.claim.outputs.code != 'SAMPLE'
+    if: always() && !inputs.test && needs.claim.outputs.code != '' && needs.claim.outputs.code != 'SAMPLE'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

@@ -3,11 +3,12 @@
 <head>
 <meta charset="utf-8">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@600;800&family=Inter+Tight:wght@700;800&family=JetBrains+Mono:wght@500;700&display=block" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@600;800;900&family=Inter+Tight:wght@700;800&family=JetBrains+Mono:wght@500;700&family=Anton&family=Bebas+Neue&family=Archivo+Black&family=Montserrat:wght@900&family=Oswald:wght@700&family=DM+Serif+Display&family=Space+Grotesk:wght@700&family=Bricolage+Grotesque:opsz,wght@12..96,800&family=Syne:wght@800&family=Inter:wght@800&display=block" rel="stylesheet">
 <style>
   html, body { margin: 0; background: #000; overflow: hidden; }
   svg { display: block; }
   text { font-family: Poppins, "DejaVu Sans", sans-serif; }
+  svg.v2 text { font-family: inherit; }
 </style>
 </head>
 <body>
@@ -21,6 +22,7 @@
 const W = 1080, H = 1920, INK = "#2b2b33";
 let SPEC = null, TL = null, CHAR = {};
 
+const pingPong = (n, f) => { if (n <= 1 || f < n) return Math.max(0, Math.min(n - 1, f)); const p = (f - (n - 1)) % (2 * (n - 1)); return p < n - 1 ? n - 1 - p : p - (n - 1); };
 const ease = (x) => x <= 0 ? 0 : x >= 1 ? 1 : 1 - Math.pow(1 - x, 3);
 // Prompt Motion standard: no bouncy easing. Critically damped spring (fast in, soft settle, no overshoot).
 const back = (x) => { if (x <= 0) return 0; if (x >= 1) return 1; const w = 9; return 1 - (1 + w * x) * Math.exp(-w * x) * (1 - x); };
@@ -715,7 +717,7 @@ function lookBg(i, local, t) {
       + `<rect width="${W}" height="${H}" fill="url(#bshade)"/>` + (i === 0 ? ornaments(local) : "");
   } else if (st.bgv && st.bgv.count) {
     // real footage behind the scene (b-roll), darkened top and bottom for the text
-    const f = Math.min(st.bgv.count - 1, Math.floor(local * st.bgv.fps));
+    const f = pingPong(st.bgv.count, Math.floor(local * st.bgv.fps)); // no frozen last frame
     s += `<image href="${st.bgv.dir}/f_${String(f).padStart(4, "0")}.jpg" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>`
       + `<defs><linearGradient id="vshade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".8"/><stop offset=".45" stop-color="#000" stop-opacity=".35"/><stop offset=".75" stop-color="#000" stop-opacity=".3"/><stop offset="1" stop-color="#000" stop-opacity=".85"/></linearGradient></defs>`
       + `<rect width="${W}" height="${H}" fill="url(#vshade)"/>`;
@@ -874,7 +876,7 @@ function paperStep(st, i, local, tm, t) {
   let s = lb || paperBg(dark);
   if (st.s3d && st.s3d.count) {
     // signature 3D shot (recorded frames), full-bleed with a soft top/bottom shade for the text
-    const f = Math.min(st.s3d.count - 1, Math.floor(local * st.s3d.fps));
+    const f = pingPong(st.s3d.count, Math.floor(local * st.s3d.fps));
     s = `<image href="${st.s3d.dir}/f_${String(f).padStart(4, "0")}.jpg" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>`
       + `<defs><linearGradient id="s3shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".55"/><stop offset=".35" stop-color="#000" stop-opacity="0"/><stop offset=".8" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".5"/></linearGradient></defs><rect width="${W}" height="${H}" fill="url(#s3shade)"/>`;
   } else if (st.bgimg) {
@@ -1089,6 +1091,8 @@ function mascot(st, tm, local, t, dark) {
 }
 
 function render(t) {
+  // look v2 (primitive renderer + per-video art direction): opt-in per storyboard
+  if (SPEC.renderer === "v2" && window.renderV2) return window.renderV2(t);
   const steps = TL.steps;
   let i = 0;
   while (i < steps.length - 1 && t >= steps[i + 1].start) i++;
@@ -1173,9 +1177,10 @@ function render(t) {
 window.setup = (spec, timeline) => {
   SPEC = spec; TL = timeline;
   CHAR = Object.fromEntries((spec.characters || []).map((c) => [c.id, c]));
-  return document.fonts.ready.then(() => true);
+  return (spec.renderer === "v2" && window.v2Fonts ? window.v2Fonts(spec) : Promise.resolve()).then(() => document.fonts.ready).then(() => true);
 };
 window.render = render;
 </script>
+<script src="v2.js"></script>
 </body>
 </html>

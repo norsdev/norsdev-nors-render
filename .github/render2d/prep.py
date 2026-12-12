@@ -26,6 +26,8 @@ scene = spec["scene"]
 steps = scene.get("steps") or []
 if not steps:
     raise SystemExit("storyboard has no steps")
+scene["code"] = spec.get("code") or os.environ["CODE"]  # seeds the v2 look (variation per video)
+if os.environ.get("RENDERER") == "v2": scene["renderer"] = "v2"  # test renders only
 json.dump(scene, open(f"{out}/scene.json", "w"))
 
 # Narration: ONE TTS call for the whole script (free quotas are per request),
