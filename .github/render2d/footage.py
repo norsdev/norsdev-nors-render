@@ -74,9 +74,9 @@ def pexels(q, seg):
     return out
 
 
-def pixabay(q, seg):
+def pixabay(q, seg, lang="en"):
     if not PIXABAY: return []
-    d = getj("https://pixabay.com/api/videos/?" + urllib.parse.urlencode({"key": PIXABAY, "q": q[:100], "per_page": 15, "safesearch": "true"}))
+    d = getj("https://pixabay.com/api/videos/?" + urllib.parse.urlencode({"key": PIXABAY, "q": q[:100], "per_page": 15, "safesearch": "true", "lang": lang}))
     out = []
     for h in d.get("hits", []):
         if not (seg <= (h.get("duration") or 0) <= 120): continue
@@ -88,17 +88,22 @@ def pixabay(q, seg):
     return out
 
 
-def search(q, seg):
+def search(q, seg, lang="en"):
     c = []
     for f in (pexels, pixabay):
-        try: c += f(q, seg)
+        try: c += f(q, seg) if f is pexels else f(q, seg, lang)
         except Exception as e: print("search failed", f.__name__, type(e).__name__)
     return sorted(c, key=lambda v: (not v["portrait"]))  # portrait first; landscape gets a centre crop
 
 
 def query_of(st):
-    q = st.get("footageQuery") or (st.get("image") or {}).get("query") or st.get("footage") or ""
-    return re.sub(r"\s+", " ", str(q)).strip()[:100]
+    """(query, language): English footageQuery / photo query first; legacy Indonesian keywords are
+    searched with Pixabay's Indonesian search (lang=id), trimmed to the first four words."""
+    im = st.get("image") or {}
+    if st.get("footageQuery"): return re.sub(r"\s+", " ", str(st["footageQuery"])).strip()[:100], "en"
+    if im.get("query") and not im.get("fallback"): return re.sub(r"\s+", " ", str(im["query"])).strip()[:100], "en"
+    q = re.sub(r"\s+", " ", str(st.get("footage") or "")).strip()
+    return " ".join(q.split()[:4]), "id"
 
 
 if len(sys.argv) > 2 and sys.argv[2] == "verify":
@@ -121,12 +126,12 @@ used, n = set(), 0
 
 def scene_footage(i, st):
     global n
-    q = query_of(st)
+    q, lang = query_of(st)
     if not q or i >= len(tl.get("steps", [])): return
     seg = tl["steps"][i]["dur"] + 0.4
-    cands = [v for v in search(q, seg) if v["id"] not in used][:3]
+    cands = [v for v in search(q, seg, lang) if v["id"] not in used][:3]
     if not cands and len(q.split()) > 2:  # loose retry: the first two words (subject + action)
-        cands = [v for v in search(" ".join(q.split()[:2]), seg) if v["id"] not in used][:3]
+        cands = [v for v in search(" ".join(q.split()[:2]), seg, lang) if v["id"] not in used][:3]
     print("scene", i, "candidates", len(cands))
     for v in cands:
         if time.time() - T0 > BUDGET: return
@@ -136,15 +141,18 @@ def scene_footage(i, st):
         start = max(0.0, min(v["dur"] * 0.2, v["dur"] - seg - 0.2))
         d = f"{work}/foot/s{i}"; os.makedirs(d, exist_ok=True)
         for f in os.listdir(d): os.remove(f"{d}/{f}")
+        # black letterbox bars baked into some stock clips: detect and cut them before the vertical crop
+        cd = subprocess.run(["ffmpeg", "-ss", f"{start:.2f}", "-i", clip, "-t", "2", "-vf", "cropdetect=24:2:0", "-f", "null", "-"], capture_output=True, text=True, timeout=60).stderr
+        crops = re.findall(r"crop=(\d+:\d+:\d+:\d+)", cd); pre = f"crop={crops[-1]}," if crops else ""
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{start:.2f}", "-i", clip, "-t", f"{seg:.2f}",
-                        "-vf", f"fps={FPS},scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
+                        "-vf", f"{pre}fps={FPS},scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
                         "-q:v", "3", f"{d}/f_%04d.jpg"], check=True, timeout=180)
         frames = sorted(os.listdir(d))
         if len(frames) < FPS: continue
         ok = True
         for k in sorted({0, len(frames) // 2, len(frames) - 1}):
             probe = f"{work}/foot/p{i}_{k}.jpg"
-            if not (as_jpeg(f"{d}/{frames[k]}", probe) and check_jpeg(probe, f"{TITLE} — adegan: {q}")): ok = False; break
+            if not (as_jpeg(f"{d}/{frames[k]}", probe) and check_jpeg(probe, f"{TITLE} — adegan: {st.get('say') or q}")): ok = False; break
         if not ok:
             for f in frames: os.remove(f"{d}/{f}")
             print("scene", i, "footage rejected"); continue

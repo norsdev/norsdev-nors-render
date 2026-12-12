@@ -163,10 +163,15 @@
     if (st.bgimg) return { kind: "p", src: st.bgimg };
     return null;
   }
+  // a step without its own media borrows from the video's pool, rotating (never the same as the
+  // previous step when the pool has more than one), so one photo is not held for the whole video
   function mediaNear(i) {
     const own = mediaOf(SPEC.steps[i]); if (own) return own;
-    for (let d = 1; d < SPEC.steps.length; d++) for (const j of [i - d, i + d]) { const m = j >= 0 && j < SPEC.steps.length ? mediaOf(SPEC.steps[j]) : null; if (m) return { ...m, borrowed: true }; }
-    return null;
+    const pool = SPEC.steps.map(mediaOf).filter(Boolean); if (!pool.length) return null;
+    const key = (m) => (m.kind === "v" ? m.src.dir : m.src);
+    const prev = i ? mediaOf(SPEC.steps[i - 1]) : null;
+    let m = pool[i % pool.length]; if (pool.length > 1 && prev && key(m) === key(prev)) m = pool[(i + 1) % pool.length];
+    return { ...m, borrowed: true };
   }
   function frameOf(v, local) { // ping-pong instead of freezing on the last frame
     const n = v.count, f = Math.floor(Math.max(0, local) * (v.fps || 30));
