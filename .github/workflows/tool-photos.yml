@@ -1,5 +1,6 @@
 name: tool-photos
 on: workflow_dispatch
+permissions: { contents: write }
 jobs:
   fetch:
     runs-on: ubuntu-latest
@@ -9,5 +10,8 @@ jobs:
         with: { node-version: 20 }
       - run: node tool-photos/fetch.mjs
         env: { PIXABAY_API_KEY: "${{ secrets.PIXABAY_API_KEY }}" }
-      - uses: actions/upload-artifact@v4
-        with: { name: photos, path: out, retention-days: 3 }
+      - run: |
+          cd out && git init -q && git checkout -q -b tool-photos && git add -A
+          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm photos
+          git push -qf https://x-access-token:${{ github.token }}@github.com/${{ github.repository }} tool-photos
+
