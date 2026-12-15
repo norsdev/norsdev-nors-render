@@ -5,8 +5,8 @@ name: Publish due content
 # scheduled runs a few minutes late; that is fine.
 on:
   schedule:
-    - cron: "7,37 4,5,11,12,13,14 * * *" # 11:00–12:30, 18:00–21:30 WIB
-    - cron: "11 23,0,1,8,9,10 * * *" # 06:00–08:00, 15:00–17:00 WIB
+    - cron: "7 4,5,11,12,13,14 * * *" # 11:07–12:07, 18:07–21:07 WIB (hourly; the watchdog also publishes every hour)
+    - cron: "7 23,0,1,8,9,10 * * *" # 06:07–08:07, 15:07–17:07 WIB
   workflow_dispatch:
 
 concurrency:
