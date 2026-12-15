@@ -5,7 +5,7 @@ name: Render 2D
 
 on:
   schedule:
-    - cron: "*/10 * * * *" # pick up queued videos from NORS
+    - cron: "7 * * * *" # hourly pickup of queued videos (same minute as the NORS watchdog, so the database wakes once)
   workflow_dispatch:
     inputs:
       code: { description: "Content code (CNT-0001), SAMPLE, or empty = next queued", required: false, default: "" }
