@@ -11,8 +11,8 @@ const sample: NorsProps = {
 	totalFrames: 150,
 	seed: 'SAMPLE-0',
 	scenes: [
-		{from: 0, dur: 75, step: {say: 'Contoh kalimat pembuka yang singkat.', headline: {text: 'Contoh kalimat pembuka', em: ['pembuka']}}, words: []},
-		{from: 75, dur: 75, step: {say: 'Contoh angka netral.', number: {value: '80%', label: 'angka contoh'}}, words: []},
+		{from: 0, dur: 75, step: {say: 'Contoh kalimat pembuka yang singkat.', headline: {text: 'Contoh kalimat pembuka', em: ['pembuka']}, bg: 'sky', props: ['star'], pose: 'wave', mood: 'wow', bubble: 'Halo!'}, words: []},
+		{from: 75, dur: 75, step: {say: 'Contoh angka netral.', caption: 'Contoh angka', hl: 'angka', bg: 'nature', props: ['chart'], pose: 'point', mood: 'happy'}, words: []},
 	],
 	words: [],
 	narration: '',

@@ -4,13 +4,37 @@
 /** One spoken word; `f` is its start frame on the whole video, `e` its end frame. */
 export type Word = {w: string; f: number; e: number};
 
-/** Storyboard step as NORS writes it (legacy motion-graphic fields and v2 fields). */
+// ── Cartoon contract. The NORS Command Center writer (src/lib/cartoon-contract.ts) lists the same values;
+// keep both in sync (command-center tests compare them when this repo sits next to it).
+export const CARTOON_BGS = ['sky', 'room', 'city', 'space', 'nature'] as const;
+export const CARTOON_POSES = ['idle', 'point', 'wave', 'shrug', 'think', 'cheer'] as const;
+export const CARTOON_MOODS = ['happy', 'wow', 'think', 'oops'] as const;
+export const CARTOON_FX = ['pop', 'sparkle', 'lines'] as const;
+export const CARTOON_PROPS = [
+	'globe', 'coin', 'phone', 'bulb', 'cat', 'dog', 'bird', 'fish', 'apple', 'pizza', 'chart', 'clock',
+	'rocket', 'star', 'heart', 'book', 'magnifier', 'key', 'lock', 'gear', 'sun', 'moon', 'tree', 'flower',
+	'house', 'car', 'plane', 'battery', 'wifi', 'trophy', 'question', 'shield', 'brain', 'flask', 'drop', 'fire',
+	'bag', 'cloud', 'camera', 'cup',
+] as const;
+export type CartoonBg = (typeof CARTOON_BGS)[number];
+export type CartoonPose = (typeof CARTOON_POSES)[number];
+export type CartoonMood = (typeof CARTOON_MOODS)[number];
+export type CartoonFx = (typeof CARTOON_FX)[number];
+export type PropId = (typeof CARTOON_PROPS)[number];
+
+/** Storyboard step as NORS writes it. Cartoon fields: bg, props, pose, mood, bubble, fx (all optional; the renderer fills gaps). */
 export type Step = Record<string, unknown> & {
 	say?: string;
 	tone?: string;
 	caption?: string;
 	hl?: string;
 	headline?: {text?: string; em?: string[]};
+	bg?: string;
+	props?: string[];
+	pose?: string;
+	mood?: string;
+	bubble?: string;
+	fx?: string;
 };
 
 export type Footage = {
@@ -39,6 +63,7 @@ export type StoryLook = {
 };
 
 export type NorsProps = {
+	style?: 'cartoon' | 'legacy'; // default cartoon
 	fps: number;
 	width: number;
 	height: number;

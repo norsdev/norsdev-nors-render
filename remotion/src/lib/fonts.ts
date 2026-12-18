@@ -3,6 +3,9 @@
 import {cancelRender, continueRender, delayRender, staticFile} from 'remotion';
 import {loadFont as anton} from '@remotion/google-fonts/Anton';
 import {loadFont as barlowCondensed} from '@remotion/google-fonts/BarlowCondensed';
+import {loadFont as baloo2} from '@remotion/google-fonts/Baloo2';
+import {loadFont as fredoka} from '@remotion/google-fonts/Fredoka';
+import {loadFont as lilita} from '@remotion/google-fonts/LilitaOne';
 import {loadFont as bebas} from '@remotion/google-fonts/BebasNeue';
 import {loadFont as bricolage} from '@remotion/google-fonts/BricolageGrotesque';
 import {loadFont as dmSans} from '@remotion/google-fonts/DMSans';
@@ -48,6 +51,9 @@ export const FONTS = {
 	Inter: {weight: 800, caps: false, width: 0.6, load: () => inter('normal', opts(['500', '700', '800']))},
 	Manrope: {weight: 800, caps: false, width: 0.6, load: () => manrope('normal', opts(['500', '700', '800']))},
 	DMSans: {weight: 700, caps: false, width: 0.58, load: () => dmSans('normal', opts(['500', '700']))},
+	Fredoka: {weight: 700, caps: false, width: 0.6, load: () => fredoka('normal', opts(['600', '700']))},
+	LilitaOne: {weight: 400, caps: false, width: 0.52, load: () => lilita('normal', opts(['400']))},
+	Baloo2: {weight: 800, caps: false, width: 0.58, load: () => baloo2('normal', opts(['700', '800']))},
 } satisfies Record<string, FontInfo>;
 
 export type FontKey = keyof typeof FONTS;
@@ -70,6 +76,9 @@ export const WEIGHTS: Record<FontKey, string[]> = {
 	Inter: ['500', '700', '800'],
 	Manrope: ['500', '700', '800'],
 	DMSans: ['500', '700'],
+	Fredoka: ['600', '700'],
+	LilitaOne: ['400'],
+	Baloo2: ['700', '800'],
 };
 
 export const DISPLAY_FONTS: FontKey[] = ['Anton', 'BebasNeue', 'BarlowCondensed', 'Oswald', 'Montserrat', 'SpaceGrotesk', 'Syne', 'BricolageGrotesque', 'DMSerifDisplay', 'Fraunces', 'Poppins', 'Sora', 'Outfit'];

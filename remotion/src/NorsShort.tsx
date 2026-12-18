@@ -15,6 +15,7 @@ import {family, fontsDone} from './lib/fonts';
 import type {SceneProps} from './scenes/common';
 import {MediaScene} from './scenes/MediaScene';
 import {TypeScene} from './scenes/TypeScene';
+import {CartoonShort} from './cartoon/CartoonShort';
 import {StatScene, BarsScene, StepsScene, QuizScene, SplitScene} from './scenes/DataScenes';
 
 const SCENES: Record<Kind, React.FC<SceneProps>> = {
@@ -27,7 +28,10 @@ const SCENES: Record<Kind, React.FC<SceneProps>> = {
 	split: SplitScene,
 };
 
-export const NorsShort: React.FC<NorsProps> = (props) => {
+/** Cartoon is the default; `style: 'legacy'` keeps the four older style families for comparison. */
+export const NorsShort: React.FC<NorsProps> = (props) => (props.style === 'legacy' ? <LegacyShort {...props} /> : <CartoonShort {...props} />);
+
+const LegacyShort: React.FC<NorsProps> = (props) => {
 	const look = useMemo(() => makeLook(props.seed, props.storyLook), [props.seed, props.storyLook]);
 	const {scenes, cues} = useMemo(() => plan(props, look), [props, look]);
 	// hold the first frame until this video's fonts are in, so text fitting measures real glyphs

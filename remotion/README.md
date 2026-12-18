@@ -1,7 +1,7 @@
 # NORS Shorts renderer (Remotion)
 
 Renders a NORS YouTube Short (1080×1920, 30 fps) from the NORS Command Center storyboard as
-**one** Remotion composition: scenes in one of four style families joined by a `TransitionSeries`,
+**one** Remotion composition: cartoon scenes with an original mascot joined by a `TransitionSeries`,
 one continuous narration track, music ducked under the voice, sound effects on cuts and
 reveals, word-synced captions, light leaks on a few cuts and film grain.
 
@@ -21,33 +21,36 @@ are unchanged until the Owner approves.
 6. `scripts/build_props.py` – `public/job/props.json` for the `NorsShort` composition.
 7. `npx remotion render src/index.ts NorsShort out/video.mp4 --props=public/job/props.json`.
 
-## Visual system (v3)
+## Visual system: cartoon (default)
 
-Four style families. The family comes from the video id: the number in `CNT-0123` modulo 4, so
-consecutive videos never share a family; the palette (3 per family), display font and tilt rotate
-with the rest of the id. The storyboard writer never picks the style (its accent colour is only a
-hint, used when it reads well on the family background).
+Every video is a 2D cartoon in the style of a kids-edu / explainer channel, all drawn in code (`src/cartoon/`):
 
-| family | look | headline | captions | cuts |
-| --- | --- | --- | --- | --- |
-| `poster` | paper, ink, hard shadows, tape, tilted photo frames | serif words rise out of a mask, key word on a marker sweep | ink card, spoken word on a highlighter | slide, wipe, push |
-| `night` | dark, glow, glass, gradient numbers, ring counters | words blur/rise in, key word glows | glass pill, spoken word lit | zoom, slide, iris |
-| `brutal` | flat colour, thick borders, tilted blocks, ticker strips | caps, words slam in, key word on a rotated block | black block, spoken word on an accent block | whip, push, blinds |
-| `doc` | graded full-bleed media, lower thirds, crop marks, scope band | words slide in, key word underlined | white with shadow, spoken word underlined | iris, slide, wipe |
+- **Mascot "Noru"** (`Mascot.tsx`, original design): mint sprout-blob with cream belly, round ears and a yellow bulb antenna,
+  thick navy outline. Parts move separately: blink, mouth (0..1) driven by the word timings (vowels open wide, m/b/p close),
+  6 arm poses (`idle point wave shrug think cheer`), 4 expressions (`happy wow think oops`), squash and stretch, an antenna that
+  lags behind. `MascotLayer.tsx` keeps it one continuous character on top of the scenes: it drops in on the hook, hops between its
+  two stage spots on every cut, hops on the key word of each scene, and always stands on the ground line (y 1290).
+- **World** (`Backdrop.tsx`): flat vector backgrounds `sky room city space nature` with parallax layers and drifting clouds that keep
+  moving across cuts; the palette variant comes from the video id.
+- **Props** (`props.tsx`): 40 generic animated SVG props (globe, coin, phone, bulb, cat, dog, bird, fish, apple, pizza, chart, clock,
+  rocket, star, heart, book, magnifier, key, lock, gear, sun, moon, tree, flower, house, car, plane, battery, wifi, trophy, question,
+  shield, brain, flask, drop, fire, bag, cloud, camera, cup). Clock hands turn, the rocket flame flickers, the coin spins, chart bars grow.
+- **Effects** (`fx.tsx`, `transitions.tsx`): speech bubbles for key words, pop bursts, sparkles, speed lines; transitions are iris wipe
+  (with a ring), smear, pop and slide, all with springs.
+- **Captions** (`CartoonCaptions.tsx`): Fredoka bold, white with a navy outline, the spoken word pops in yellow, y 1330-1500.
+  Headlines are Lilita One stickers; the key word sits on a coral pill. Both are Google Fonts (SIL OFL).
+- **Photos** are optional: only a step with `image` shows its photo, inside a taped cartoon frame beside the mascot.
 
-Scene kinds (`lib/plan.ts`): `media` (footage or photo, 2 layouts per family plus a full-bleed hook
-layout), `type` (3 typographic compositions per family), `stat` (count-up number), `bars`, `steps`
-(flow / list / table / schematic / timer rows), `quiz`, `split` (before/after). Photos and clips
-always carry a camera move (push, drift, pull-back). Headline words land on the frame the same word is
-spoken (`wordTimes`); captions are paged from the exact word timings. Transitions are chosen for what
-comes next: calm family cuts between ordinary scenes, impact cuts (flash, zoom, whip, blinds) going
-into a number, a chart, a quiz or a before/after. Light leaks only between two media scenes in the
-`night` and `doc` families.
+Layout zones (never overlap): headline y 275-640, bubble y 655-815, mascot and props y 850-1290, captions y 1330-1500, nothing
+important in the top 250 px, the bottom 380 px or the right 100 px. The mascot stands left or right and the props / photo / number badge
+sit on the opposite side.
 
-Input compatibility: a step may use `caption`/`hl`/`headline`, `footageQuery`, `image` (`wiki`,
-`caption`, `data[]` shown as chips), `number`/`big`, `compare`/`bars`, `flow`/`uicard`/`list`/`notebook`/
-`schematic`/`hourglass`, `quiz`, `wipe`/`myth`, `rank`, `kinetic`, and `comp` as a string or an object
-(`normalizeStep`). Unknown fields are ignored.
+Storyboard fields (contract with the Command Center writer, `src/lib/cartoon-contract.ts` there; lists live in `src/types.ts` here):
+`bg`, `props` (1-3 ids), `pose`, `mood`, `bubble` (≤3 words), `fx`, plus `caption`/`hl`/`headline`, `number` {value,label} and `image`.
+Anything missing is filled from the text and the seed (`cartoon/plan.ts`), so a plain `say` + `caption` still renders. Unknown ids are ignored.
+`style: 'legacy'` in the props renders the four older style families (poster, night, brutal, doc) for comparison.
+
+Length: the writer is told 25-40 s; the hook (headline, mascot drop, first prop) is on screen within about 10 frames.
 
 ## Layout rules
 
