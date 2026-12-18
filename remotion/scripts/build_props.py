@@ -70,4 +70,6 @@ props = {
     "lightLeaks": True,
 }
 json.dump(props, open(f"{job}/props.json", "w"), ensure_ascii=False)
+if total > 42 * FPS:
+    print("notice: video is longer than 42 s")
 print("props scenes", len(scenes), "words", len(words_all), "frames", total, "footage", len(foot))

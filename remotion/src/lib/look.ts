@@ -1,65 +1,105 @@
-// Every video gets its own look (colors, fonts, caption style, background, motion,
-// transitions), picked deterministically from the content code, or taken from the
-// storyboard's own art direction when NORS wrote one. Same code = same look.
+// The visual system. Four style families, picked per video from the video id:
+// consecutive ids always land in different families (id number mod 4), and the palette,
+// fonts and motion inside a family rotate with the rest of the id, so two videos of the
+// same family still differ. The storyboard writer never picks the style; at most its
+// accent colour is used as a hint, and only when it reads well on the family background.
 import {random} from 'remotion';
 import type {StoryLook} from '../types';
-import {CAPTION_FONTS, DISPLAY_FONTS, BODY_FONTS, FONTS, fontFromName, type FontKey} from './fonts';
+import type {FontKey} from './fonts';
 
-export type Backdrop = 'mesh' | 'grid' | 'dots' | 'stripes' | 'rings' | 'beams' | 'topo';
-export type CaptionStyle = 'stroke' | 'pill' | 'box' | 'marker' | 'shadow';
+export type Family = 'poster' | 'night' | 'brutal' | 'doc';
+export type CaptionStyle = 'marker' | 'glass' | 'block' | 'lower';
 export type TransitionKind = 'whip' | 'slide' | 'wipe' | 'flash' | 'zoom' | 'iris' | 'push' | 'blinds';
 
 export type Look = {
+	family: Family;
 	dark: boolean;
 	bg: string;
 	bg2: string;
+	card: string; // surface of cards / frames
 	accent: string;
 	accent2: string;
-	ink: string;
+	accentInk: string; // accent that reads as text on bg
+	ink: string; // text on bg
+	cardInk: string; // text on card
 	muted: string;
+	line: string; // frame / rule colour
 	danger: string;
 	good: string;
 	display: FontKey;
 	caption: FontKey;
 	body: FontKey;
 	captionStyle: CaptionStyle;
-	captionY: number; // vertical centre of the caption, px
-	align: 'left' | 'center';
 	radius: number;
-	backdrop: Backdrop;
+	border: number; // frame border width, px
+	shadow: 'hard' | 'glow' | 'soft' | 'none';
 	motion: 'snappy' | 'smooth';
-	transitions: TransitionKind[];
+	transitions: TransitionKind[]; // calm cuts for this family
+	impact: TransitionKind[]; // used going into numbers, quizzes, reveals
 	grain: number;
-	tilt: number; // small rotation used by some layouts, degrees
+	tilt: number; // degrees, used by some frames
+	leaks: boolean;
 };
 
-type Palette = {bg: string; bg2: string; accent: string; accent2: string; ink: string};
+type Pal = {bg: string; bg2: string; card: string; accent: string; accent2: string; ink: string; cardInk: string};
 
-// Curated palettes (accent contrast checked against bg). Dark and light on purpose.
-const PALETTES: Palette[] = [
-	{bg: '#0B0F14', bg2: '#16202B', accent: '#C6FF3D', accent2: '#3DD6FF', ink: '#F4F7FA'},
-	{bg: '#140806', bg2: '#2A130C', accent: '#FF6B2C', accent2: '#FFD23F', ink: '#FFF4EC'},
-	{bg: '#04161C', bg2: '#0A3440', accent: '#2EE6C5', accent2: '#FFC857', ink: '#E9FFFB'},
-	{bg: '#F3EDE2', bg2: '#E4D9C6', accent: '#E63B2E', accent2: '#1D3557', ink: '#161616'},
-	{bg: '#150B26', bg2: '#2A1650', accent: '#B388FF', accent2: '#FF5C8A', ink: '#F6F0FF'},
-	{bg: '#E6F4EE', bg2: '#CDEBDF', accent: '#0B8F6A', accent2: '#FF6F3C', ink: '#0E1F1A'},
-	{bg: '#0A1033', bg2: '#16215E', accent: '#5B86FF', accent2: '#FFE14D', ink: '#F0F3FF'},
-	{bg: '#1B0B1F', bg2: '#3A1235', accent: '#FF7A59', accent2: '#FFD166', ink: '#FFF1EA'},
-	{bg: '#FFF6DA', bg2: '#FFE7A1', accent: '#FF3D00', accent2: '#1E5BD8', ink: '#141414'},
-	{bg: '#0C1A12', bg2: '#173625', accent: '#7CF29C', accent2: '#F2C14E', ink: '#EEF8F0'},
-	{bg: '#0E1116', bg2: '#1C222B', accent: '#00E0FF', accent2: '#FF4D6D', ink: '#F2F5F8'},
-	{bg: '#EFE6D6', bg2: '#DCCDB1', accent: '#2B59C3', accent2: '#E4572E', ink: '#1E1E1E'},
-	{bg: '#101010', bg2: '#202020', accent: '#FFD400', accent2: '#FF2E63', ink: '#FAFAFA'},
-	{bg: '#EAF0FF', bg2: '#D4DFFF', accent: '#4F46E5', accent2: '#F97316', ink: '#0F172A'},
-];
+const PALETTES: Record<Family, Pal[]> = {
+	poster: [
+		{bg: '#F2EBDC', bg2: '#E6DCC6', card: '#FFFBF1', accent: '#E8442A', accent2: '#2557B7', ink: '#191714', cardInk: '#191714'},
+		{bg: '#E7EEE2', bg2: '#D3E0CB', card: '#FAFFF6', accent: '#F2B01E', accent2: '#0F7B5F', ink: '#13201A', cardInk: '#13201A'},
+		{bg: '#F6E6DE', bg2: '#EDCFC3', card: '#FFF8F4', accent: '#2F4BD8', accent2: '#E8442A', ink: '#241512', cardInk: '#241512'},
+	],
+	night: [
+		{bg: '#07070D', bg2: '#17163A', card: '#14142A', accent: '#8B6CFF', accent2: '#2DE2E6', ink: '#F5F6FF', cardInk: '#F5F6FF'},
+		{bg: '#050B10', bg2: '#0B2A33', card: '#0E1E26', accent: '#38F2B0', accent2: '#FF5C93', ink: '#F0FFFA', cardInk: '#F0FFFA'},
+		{bg: '#0D0610', bg2: '#2E0F38', card: '#1C0E24', accent: '#FF4FA3', accent2: '#FFC94A', ink: '#FFF3FA', cardInk: '#FFF3FA'},
+	],
+	brutal: [
+		{bg: '#FFD60A', bg2: '#FFC400', card: '#FFFFFF', accent: '#2B3BFF', accent2: '#FF2E4D', ink: '#0A0A0A', cardInk: '#0A0A0A'},
+		{bg: '#FF9ADC', bg2: '#FF84D2', card: '#FFFFFF', accent: '#2B3BFF', accent2: '#0A0A0A', ink: '#0A0A0A', cardInk: '#0A0A0A'},
+		{bg: '#7CF2B6', bg2: '#5EE7A3', card: '#FFFFFF', accent: '#FF2E4D', accent2: '#2B3BFF', ink: '#0A0A0A', cardInk: '#0A0A0A'},
+	],
+	doc: [
+		{bg: '#0B1217', bg2: '#1D3440', card: '#121C23', accent: '#F4B942', accent2: '#6FD3C8', ink: '#F4F1EA', cardInk: '#F4F1EA'},
+		{bg: '#130C0A', bg2: '#3A1D14', card: '#1D1310', accent: '#FF8A5B', accent2: '#F4D58D', ink: '#FBF1E8', cardInk: '#FBF1E8'},
+		{bg: '#090E1C', bg2: '#17284A', card: '#101A30', accent: '#8EC5FF', accent2: '#FFD27A', ink: '#EEF3FF', cardInk: '#EEF3FF'},
+	],
+};
 
-// ── color helpers ──
+const DISPLAY: Record<Family, FontKey[]> = {
+	poster: ['Fraunces', 'DMSerifDisplay'],
+	night: ['Sora', 'Syne', 'Outfit'],
+	brutal: ['Anton', 'BebasNeue', 'BarlowCondensed'],
+	doc: ['BricolageGrotesque', 'Montserrat', 'Fraunces'],
+};
+const CAPTION: Record<Family, FontKey> = {poster: 'Poppins', night: 'Sora', brutal: 'Anton', doc: 'Montserrat'};
+const BODY: Record<Family, FontKey> = {poster: 'DMSans', night: 'Manrope', brutal: 'SpaceGrotesk', doc: 'Inter'};
+
+export const FAMILIES: Family[] = ['poster', 'night', 'brutal', 'doc'];
+
+const hashStr = (s: string) => {
+	let h = 2166136261;
+	for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+	return h >>> 0;
+};
+
+/** Family and palette index from the id. A numeric id gives round-robin families, so neighbours never match. */
+export function familyOf(seed: string): {family: Family; variant: number} {
+	const m = seed.match(/(\d+)(?!.*\d)/);
+	if (m) {
+		const n = parseInt(m[1], 10);
+		return {family: FAMILIES[n % 4], variant: Math.floor(n / 4)};
+	}
+	const h = hashStr(seed);
+	return {family: FAMILIES[h % 4], variant: h >>> 3};
+}
+
+// ── colour helpers ──
 const hex = (c: string) => {
 	const n = parseInt(c.replace('#', ''), 16);
 	return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 };
-const toHex = (r: number, g: number, b: number) =>
-	'#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+const toHex = (r: number, g: number, b: number) => '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
 export const mix = (a: string, b: string, t: number) => {
 	const x = hex(a), y = hex(b);
 	return toHex(x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t);
@@ -79,71 +119,50 @@ export const contrast = (a: string, b: string) => {
 	const x = lum(a), y = lum(b);
 	return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 };
-/** Text color that reads on a given fill. */
-export const onColor = (fill: string) => (contrast(fill, '#000000') >= contrast(fill, '#FFFFFF') ? '#0B0B0B' : '#FFFFFF');
-const rotateHue = (c: string, deg: number) => {
-	let [r, g, b] = hex(c).map((v) => v / 255);
-	const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
-	const s = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
-	let h = 0;
-	if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
-	h = (h * 60 + deg + 720) % 360;
-	const C = (1 - Math.abs(2 * l - 1)) * s, X = C * (1 - Math.abs(((h / 60) % 2) - 1)), m = l - C / 2;
-	[r, g, b] = h < 60 ? [C, X, 0] : h < 120 ? [X, C, 0] : h < 180 ? [0, C, X] : h < 240 ? [0, X, C] : h < 300 ? [X, 0, C] : [C, 0, X];
-	return toHex((r + m) * 255, (g + m) * 255, (b + m) * 255);
-};
+/** Text colour that reads on a given fill. */
+export const onColor = (fill: string) => (contrast(fill, '#0B0B0B') >= contrast(fill, '#FFFFFF') ? '#0B0B0B' : '#FFFFFF');
 
-const pick = <T,>(arr: readonly T[], r: number): T => arr[Math.floor(r * arr.length) % arr.length];
+/** A colour safe to use for text on this look's background (falls back to the ink colour). */
+export const textOn = (col: string, bg: string, ink: string) => (contrast(col, bg) >= 3 ? col : ink);
 
-export function makeLook(seed: string, story?: StoryLook, category?: string): Look {
+export function makeLook(seed: string, story?: StoryLook): Look {
+	const {family, variant} = familyOf(seed);
 	const R = (k: string) => random(`${seed}:${k}`);
-	let p: Palette = pick(PALETTES, R('palette'));
-	const sp = (story?.palette ?? []).filter((c) => /^#[0-9a-f]{6}$/i.test(c));
-	if (sp.length >= 2) {
-		// NORS v2 art direction: [background, accent, text]
-		const bg = sp[0], accent = sp[1];
-		const ink = sp[2] && contrast(sp[2], bg) >= 4.5 ? sp[2] : onColor(bg) === '#FFFFFF' ? '#F5F5F5' : '#121212';
-		const dark = lum(bg) < 0.3;
-		p = {bg, bg2: mix(bg, dark ? '#FFFFFF' : '#000000', dark ? 0.08 : 0.07), accent: contrast(accent, bg) >= 2.2 ? accent : rotateHue(accent, 180), accent2: rotateHue(accent, 150), ink};
-	}
+	const pals = PALETTES[family];
+	const p = {...pals[variant % pals.length]};
+	// the writer's accent colour is only a hint: used when it is saturated enough and readable on this background
+	const hint = (story?.palette ?? []).filter((c) => /^#[0-9a-f]{6}$/i.test(c))[1];
+	if (hint && contrast(hint, p.bg) >= 3 && family !== 'brutal') p.accent = hint;
 	const dark = lum(p.bg) < 0.3;
-	const display = fontFromName(story?.display) ?? pick(DISPLAY_FONTS, R('display'));
-	const caption = fontFromName(story?.captionFont) ?? pick(CAPTION_FONTS, R('caption'));
-	const body = pick(BODY_FONTS.filter((b) => b !== display), R('body'));
-	const styles: CaptionStyle[] = ['stroke', 'pill', 'box', 'marker', 'shadow'];
-	const cs = (story?.captionStyle && (styles as string[]).includes(story.captionStyle) ? story.captionStyle : pick(styles, R('cstyle'))) as CaptionStyle;
-	const motion: Look['motion'] = story?.motion === 'smooth' || story?.motion === 'drift' ? 'smooth' : story?.motion === 'snappy' ? 'snappy' : R('motion') < 0.55 ? 'snappy' : 'smooth';
-	// transition family: 3 kinds per video, so one video feels consistent and the next one different
-	const all: TransitionKind[] = motion === 'snappy' ? ['whip', 'flash', 'push', 'zoom', 'blinds', 'slide', 'wipe', 'iris'] : ['slide', 'wipe', 'iris', 'zoom', 'push', 'blinds', 'whip', 'flash'];
-	const preferred = ({whip: 'whip', flash: 'flash', zoom: 'zoom', slide: 'slide', cut: 'push'} as Record<string, TransitionKind>)[story?.transition ?? ''];
-	const family: TransitionKind[] = preferred ? [preferred] : [];
-	for (let i = 0; family.length < 3 && i < 40; i++) {
-		const t = all[Math.floor(R('tr' + i) * (i < 6 ? 4 : all.length))];
-		if (!family.includes(t)) family.push(t);
-	}
-	const backdrops: Backdrop[] = ['mesh', 'grid', 'dots', 'stripes', 'rings', 'beams', 'topo'];
-	const news = (category ?? '').includes('Berita');
-	return {
+	const displays = DISPLAY[family];
+	const display = displays[(variant + Math.floor(R('d') * 7)) % displays.length];
+	const base = {
+		family,
 		dark,
 		bg: p.bg,
 		bg2: p.bg2,
+		card: p.card,
 		accent: p.accent,
 		accent2: p.accent2,
+		accentInk: contrast(p.accent, p.bg) >= 3 ? p.accent : contrast(p.accent2, p.bg) >= 3 ? p.accent2 : p.ink,
 		ink: p.ink,
-		muted: mix(p.ink, p.bg, 0.42),
+		cardInk: p.cardInk,
+		muted: mix(p.ink, p.bg, 0.45),
+		display,
+		caption: CAPTION[family],
+		body: BODY[family],
 		danger: dark ? '#FF5A5F' : '#D7263D',
 		good: dark ? '#5BE49B' : '#138A4E',
-		display,
-		caption,
-		body,
-		captionStyle: cs,
-		captionY: Math.round(1300 + R('cy') * 110), // caption band stays between y=1250 and y=1500
-		align: FONTS[display].caps || R('align') < 0.5 ? 'center' : 'left',
-		radius: pick([0, 10, 18, 28, 40], R('radius')),
-		backdrop: news ? 'beams' : pick(backdrops, R('backdrop')),
-		motion,
-		transitions: family,
-		grain: 0.06 + R('grain') * 0.06,
-		tilt: (R('tilt') - 0.5) * 4,
+		tilt: (R('tilt') > 0.5 ? 1 : -1) * (1.2 + R('tilt2') * 1.6),
 	};
+	switch (family) {
+		case 'poster':
+			return {...base, line: p.ink, captionStyle: 'marker', radius: 6, border: 4, shadow: 'hard', motion: 'smooth', transitions: ['slide', 'wipe', 'push'], impact: ['wipe', 'blinds'], grain: 0.07, leaks: false};
+		case 'night':
+			return {...base, line: alpha(p.ink, 0.22), captionStyle: 'glass', radius: 40, border: 2, shadow: 'glow', motion: 'smooth', transitions: ['zoom', 'slide', 'iris'], impact: ['flash', 'zoom', 'whip'], grain: 0.05, leaks: true};
+		case 'brutal':
+			return {...base, line: '#0A0A0A', captionStyle: 'block', radius: 0, border: 8, shadow: 'hard', motion: 'snappy', transitions: ['whip', 'push', 'blinds'], impact: ['flash', 'whip'], grain: 0, leaks: false};
+		default:
+			return {...base, line: alpha(p.ink, 0.5), captionStyle: 'lower', radius: 2, border: 2, shadow: 'soft', motion: 'smooth', transitions: ['iris', 'slide', 'wipe'], impact: ['flash', 'zoom'], grain: 0.09, leaks: true};
+	}
 }

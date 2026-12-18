@@ -1,32 +1,32 @@
-// Word-by-word captions, 1–2 words per page, about 5% of the screen height.
-// Approach follows remotion-dev/template-tiktok (pages built from word timings,
-// the spoken word highlighted); written for NORS. Always inside y 1250–1500,
-// clear of the 250 px top and 380 px bottom zones.
+// Word-synced captions: pages of 1-3 words built from the exact word timings, the spoken word
+// lit as it is said. Paging follows the approach of remotion-dev/template-tiktok; the four
+// looks (marker card, glass pill, black block, lower-third) belong to the style families.
+// Always inside y 1230-1500, clear of the 250 px top and 380 px bottom Shorts UI zones.
 import React, {useMemo} from 'react';
-import {AbsoluteFill, Sequence, spring, useCurrentFrame, useVideoConfig} from 'remotion';
+import {AbsoluteFill, Sequence, interpolate, spring, useCurrentFrame, useVideoConfig} from 'remotion';
 import {FONTS, family} from '../lib/fonts';
 import {alpha, onColor, type Look} from '../lib/look';
-import {fitSize} from '../lib/ui';
+import {breakLines, fitSize} from '../lib/ui';
 import type {Word} from '../types';
 
 type Page = {from: number; to: number; words: Word[]};
 
-const BASE = 96; // ≈ 5% of 1920
+const BASE = 94;
 const MAX_W = 900;
 
-export function toPages(words: Word[], total: number): Page[] {
+export function toPages(words: Word[], total: number, maxChars = 18): Page[] {
 	const pages: Page[] = [];
 	let cur: Word[] = [];
 	const flush = () => {
 		if (cur.length) pages.push({from: cur[0].f, to: cur[cur.length - 1].e, words: cur});
 		cur = [];
 	};
+	const len = (ws: Word[]) => ws.reduce((a, w) => a + w.w.length + 1, 0);
 	for (const w of words) {
 		const text = w.w.trim();
 		if (!text) continue;
 		const prev = cur[cur.length - 1];
-		const long = text.replace(/[^\p{L}\p{N}]/gu, '').length >= 9;
-		if (prev && (cur.length >= 2 || w.f - prev.e > 9 || /[.!?,;:]$/.test(prev.w) || long || prev.w.replace(/[^\p{L}\p{N}]/gu, '').length >= 9)) flush();
+		if (prev && (cur.length >= 3 || w.f - prev.e > 9 || /[.!?,;:]$/.test(prev.w) || len(cur) + text.length > maxChars)) flush();
 		cur.push({...w, w: text});
 	}
 	flush();
@@ -42,71 +42,70 @@ export function toPages(words: Word[], total: number): Page[] {
 const clean = (w: string) => w.replace(/[“”"*_]/g, '').replace(/[,;:]$/, '');
 
 const PageView: React.FC<{page: Page; look: Look}> = ({page, look}) => {
-	const frame = useCurrentFrame(); // relative to page start
+	const frame = useCurrentFrame();
 	const {fps} = useVideoConfig();
 	const abs = page.from + frame;
 	const font = look.caption;
-	const caps = FONTS[font].caps || look.captionStyle === 'box' || look.captionStyle === 'stroke';
-	const text = page.words.map((w) => clean(w.w)).join(' ');
-	const size = Math.min(BASE, fitSize(text, MAX_W - 60, font, BASE, 60, caps));
-	const pop = spring({frame, fps, config: {damping: 13, stiffness: 260, mass: 0.5}});
 	const st = look.captionStyle;
-	const pill = st === 'pill';
+	const caps = FONTS[font].caps || st === 'block';
+	const words = page.words.map((w) => clean(w.w));
+	// one line unless it cannot fit; size from the real glyph widths
+	const size = Math.min(BASE, fitSize(words.join(' '), MAX_W - (st === 'lower' ? 40 : 120), font, BASE + 6, 58, caps));
+	const pop = spring({frame, fps, config: {damping: 13, stiffness: 280, mass: 0.5}});
+	const y = st === 'lower' ? 1370 : st === 'block' ? 1340 : 1330;
+	const wrap: React.CSSProperties =
+		st === 'marker' ? {background: look.card, border: `${look.border}px solid ${look.line}`, boxShadow: `8px 8px 0 ${look.line}`, borderRadius: 8, padding: `${size * 0.16}px ${size * 0.36}px ${size * 0.2}px`}
+		: st === 'glass' ? {background: alpha(look.bg, 0.62), border: `2px solid ${alpha(look.ink, 0.22)}`, borderRadius: 999, padding: `${size * 0.14}px ${size * 0.5}px ${size * 0.18}px`, backdropFilter: 'blur(16px)', boxShadow: `0 0 50px ${alpha(look.accent, 0.25)}`}
+		: st === 'block' ? {background: '#0A0A0A', padding: `${size * 0.04}px ${size * 0.34}px ${size * 0.1}px`, boxShadow: `10px 10px 0 ${look.accent}`}
+		: {padding: 0};
 	return (
 		<AbsoluteFill style={{alignItems: 'center'}}>
-			<div
-				style={{
-					position: 'absolute',
-					top: look.captionY - size * 0.75,
-					display: 'flex',
-					gap: size * 0.26,
-					alignItems: 'center',
-					padding: pill ? `${size * 0.16}px ${size * 0.4}px` : 0,
-					borderRadius: pill ? size : 0,
-					background: pill ? alpha(look.dark ? '#000000' : '#FFFFFF', 0.72) : 'transparent',
-					transform: `scale(${0.82 + pop * 0.18}) translateY(${(1 - pop) * 18}px)`,
-					maxWidth: MAX_W,
-				}}
-			>
+			<div style={{position: 'absolute', top: y - size * 0.8, display: 'flex', gap: size * (st === 'glass' ? 0.3 : 0.24), alignItems: 'center', whiteSpace: 'nowrap', maxWidth: MAX_W + 40, transform: `scale(${0.8 + pop * 0.2}) translateY(${(1 - pop) * 22}px) rotate(${st === 'block' ? (page.from % 2 ? 1.2 : -1.2) : 0}deg)`, ...wrap}}>
 				{page.words.map((w, i) => {
-					const active = abs >= w.f && abs < Math.max(w.e, w.f + 4);
-					const said = abs >= w.f;
-					const base = look.dark || st === 'stroke' || st === 'shadow' ? '#FFFFFF' : look.ink;
-					let color = said ? base : alpha(base, st === 'pill' ? 0.55 : 0.75);
+					const active = abs >= w.f - 1 && abs < Math.max(w.e, w.f + 4);
+					const said = abs >= w.f - 1;
+					let color = st === 'marker' ? look.cardInk : st === 'block' ? '#FFFFFF' : look.ink;
+					if (st === 'lower') color = '#FFFFFF';
+					if (!said) color = alpha(color, st === 'lower' ? 0.6 : 0.5);
 					let bg = 'transparent';
+					let tx = 'none';
+					let scale = 1;
 					if (active) {
-						if (st === 'box' || st === 'marker') {
+						if (st === 'marker') {
 							bg = look.accent;
 							color = onColor(look.accent);
+						} else if (st === 'block') {
+							bg = look.accent;
+							color = onColor(look.accent);
+							tx = 'rotate(-2deg)';
+						} else if (st === 'glass') {
+							color = look.accent;
+							scale = 1.05;
 						} else color = look.accent;
 					}
+					const pad = st === 'marker' || st === 'block';
 					return (
 						<span
 							key={i}
 							style={{
+								position: 'relative',
 								fontFamily: family(font),
 								fontWeight: Math.max(FONTS[font].weight, 800),
 								fontSize: size,
-								lineHeight: 1.1,
+								lineHeight: 1.12,
 								textTransform: caps ? 'uppercase' : 'none',
 								letterSpacing: caps ? '0.01em' : '-0.01em',
 								color,
 								background: bg,
-								padding: st === 'box' || st === 'marker' ? `0 ${size * 0.16}px` : 0,
-								borderRadius: st === 'box' ? size * 0.16 : st === 'marker' ? 4 : 0,
-								transform: st === 'marker' && active ? 'rotate(-2deg)' : undefined,
-								WebkitTextStroke: st === 'stroke' ? `${Math.round(size * 0.1)}px #000` : undefined,
-								paintOrder: 'stroke fill',
-								textShadow:
-									st === 'shadow' || st === 'stroke'
-										? `0 ${size * 0.05}px ${size * 0.18}px rgba(0,0,0,0.65)`
-										: look.dark && st !== 'pill'
-											? `0 ${size * 0.04}px ${size * 0.14}px rgba(0,0,0,0.55)`
-											: undefined,
-								whiteSpace: 'nowrap',
+								padding: pad ? `0 ${size * 0.14}px` : 0,
+								borderRadius: st === 'marker' ? 4 : 0,
+								transform: `${tx === 'none' ? '' : tx} scale(${scale})`,
+								textShadow: st === 'lower' ? `0 ${size * 0.04}px ${size * 0.2}px rgba(0,0,0,0.75), 0 2px 4px rgba(0,0,0,0.6)` : st === 'glass' && active ? `0 0 ${size * 0.4}px ${alpha(look.accent, 0.8)}` : undefined,
+								display: 'inline-block',
 							}}
 						>
-							{clean(w.w)}
+							{words[i]}
+							{st === 'lower' && active ? <span style={{position: 'absolute', left: 0, right: 0, bottom: -size * 0.06, height: Math.max(5, size * 0.07), background: look.accent}} /> : null}
 						</span>
 					);
 				})}
@@ -116,9 +115,10 @@ const PageView: React.FC<{page: Page; look: Look}> = ({page, look}) => {
 };
 
 export const Captions: React.FC<{words: Word[]; look: Look; total: number}> = ({words, look, total}) => {
-	const pages = useMemo(() => toPages(words, total), [words, total]);
+	const pages = useMemo(() => toPages(words, total, look.captionStyle === 'block' ? 15 : 19), [words, total, look.captionStyle]);
 	return (
 		<AbsoluteFill style={{pointerEvents: 'none'}}>
+			{look.captionStyle === 'lower' ? <AbsoluteFill style={{background: 'linear-gradient(180deg, transparent 0%, transparent 62%, rgba(0,0,0,0.55) 74%, rgba(0,0,0,0.0) 86%)'}} /> : null}
 			{pages.map((p, i) => (
 				<Sequence key={i} from={p.from} durationInFrames={p.to - p.from} layout="none" name={`cap ${i}`}>
 					<PageView page={p} look={look} />

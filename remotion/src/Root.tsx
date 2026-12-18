@@ -9,10 +9,10 @@ const sample: NorsProps = {
 	width: 1080,
 	height: 1920,
 	totalFrames: 150,
-	seed: 'SAMPLE',
+	seed: 'SAMPLE-0',
 	scenes: [
-		{from: 0, dur: 75, step: {say: 'Baterai ponsel kamu ternyata paling awet di 20 sampai 80 persen.', headline: {text: 'Baterai paling awet di 20–80%', em: ['20–80%']}}, words: []},
-		{from: 75, dur: 75, step: {say: 'Pengisian sampai penuh mempercepat keausan.', number: {value: '80%', label: 'batas aman pengisian'}}, words: []},
+		{from: 0, dur: 75, step: {say: 'Contoh kalimat pembuka yang singkat.', headline: {text: 'Contoh kalimat pembuka', em: ['pembuka']}}, words: []},
+		{from: 75, dur: 75, step: {say: 'Contoh angka netral.', number: {value: '80%', label: 'angka contoh'}}, words: []},
 	],
 	words: [],
 	narration: '',

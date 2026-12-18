@@ -1,9 +1,9 @@
 # NORS Shorts renderer (Remotion)
 
 Renders a NORS YouTube Short (1080×1920, 30 fps) from the NORS Command Center storyboard as
-**one** Remotion composition: designed motion-graphic scenes joined by a `TransitionSeries`,
+**one** Remotion composition: scenes in one of four style families joined by a `TransitionSeries`,
 one continuous narration track, music ducked under the voice, sound effects on cuts and
-reveals, word-by-word captions, light leaks on a few cuts and film grain.
+reveals, word-synced captions, light leaks on a few cuts and film grain.
 
 Test mode only for now: `render-2d.yml` with `test=true`, `renderer=remotion`, a content
 `code` and a `pubkey` (the video is uploaded as an encrypted run artifact). Production renders
@@ -13,21 +13,51 @@ are unchanged until the Owner approves.
 
 1. `.github/render2d/prep.py` – storyboard (with v2 enrichment) + one TTS narration + timeline.
 2. `.github/render2d/align.py` – exact word timing (faster-whisper).
-3. `scripts/pixabay.py` – Pixabay footage only, only when NORS judges a frame relevant and the
-   clip is sharp; portrait clips full screen, landscape clips in a framed card.
+3. `scripts/photos.py` – real photos of the subjects a step names (Wikimedia Commons, CC0/PD/CC BY/CC BY-SA
+   only, credits to `work/credits.txt`); then `scripts/pixabay.py` – Pixabay footage only, only when NORS
+   judges a frame relevant and the clip is sharp; portrait clips full screen, landscape clips in a framed card.
 4. `scripts/music.py` – music bed (Kevin MacLeod, CC BY 4.0, credit in `music_credit.txt`).
 5. `scripts/sfx.py` – sound effects synthesized from noise and sine waves (no third-party audio).
 6. `scripts/build_props.py` – `public/job/props.json` for the `NorsShort` composition.
 7. `npx remotion render src/index.ts NorsShort out/video.mp4 --props=public/job/props.json`.
 
+## Visual system (v3)
+
+Four style families. The family comes from the video id: the number in `CNT-0123` modulo 4, so
+consecutive videos never share a family; the palette (3 per family), display font and tilt rotate
+with the rest of the id. The storyboard writer never picks the style (its accent colour is only a
+hint, used when it reads well on the family background).
+
+| family | look | headline | captions | cuts |
+| --- | --- | --- | --- | --- |
+| `poster` | paper, ink, hard shadows, tape, tilted photo frames | serif words rise out of a mask, key word on a marker sweep | ink card, spoken word on a highlighter | slide, wipe, push |
+| `night` | dark, glow, glass, gradient numbers, ring counters | words blur/rise in, key word glows | glass pill, spoken word lit | zoom, slide, iris |
+| `brutal` | flat colour, thick borders, tilted blocks, ticker strips | caps, words slam in, key word on a rotated block | black block, spoken word on an accent block | whip, push, blinds |
+| `doc` | graded full-bleed media, lower thirds, crop marks, scope band | words slide in, key word underlined | white with shadow, spoken word underlined | iris, slide, wipe |
+
+Scene kinds (`lib/plan.ts`): `media` (footage or photo, 2 layouts per family plus a full-bleed hook
+layout), `type` (3 typographic compositions per family), `stat` (count-up number), `bars`, `steps`
+(flow / list / table / schematic / timer rows), `quiz`, `split` (before/after). Photos and clips
+always carry a camera move (push, drift, pull-back). Headline words land on the frame the same word is
+spoken (`wordTimes`); captions are paged from the exact word timings. Transitions are chosen for what
+comes next: calm family cuts between ordinary scenes, impact cuts (flash, zoom, whip, blinds) going
+into a number, a chart, a quiz or a before/after. Light leaks only between two media scenes in the
+`night` and `doc` families.
+
+Input compatibility: a step may use `caption`/`hl`/`headline`, `footageQuery`, `image` (`wiki`,
+`caption`, `data[]` shown as chips), `number`/`big`, `compare`/`bars`, `flow`/`uicard`/`list`/`notebook`/
+`schematic`/`hourglass`, `quiz`, `wipe`/`myth`, `rank`, `kinetic`, and `comp` as a string or an object
+(`normalizeStep`). Unknown fields are ignored.
+
 ## Layout rules
 
-- No text in the top 250 px or the bottom 380 px. Scene content sits in y 300–1190, captions
-  around y 1300–1410.
-- Captions: 1–2 words per page, about 96 px (5% of the height), the spoken word highlighted.
-- Every video gets its own look from its content code (or the storyboard's own `look`):
-  palette, display/caption/body fonts, caption style, background, motion, transition set,
-  layout variants. No large labels or watermarks.
+- Safe area for Shorts UI: no text in the top 250 px or the bottom 380 px, and nothing important in
+  the right 100 px. Scene content sits in y 320-1200 (x 84-980), captions around y 1330.
+- The first scene is the hook: full-bleed media (or a giant key word) with the headline fully on screen
+  within about a second, a punch-in and a flash on frame 0.
+- Headlines are fitted with measured glyph widths (`fitBlock`): balanced lines, never cut off.
+- Length: the writer is told 25-40 s; `build_props.py` prints a notice above 42 s.
+- No large labels or watermarks.
 
 ## Licences
 

@@ -1,303 +1,371 @@
-// Shared building blocks: safe area, entrances, highlighted text, backdrops, icons, grain.
-import React, {useMemo} from 'react';
-import {AbsoluteFill, Easing, interpolate, random, spring, useCurrentFrame, useVideoConfig} from 'remotion';
+// Shared building blocks of the visual system: safe area, text fitting, kinetic headline
+// (words land on the frame they are spoken), family backdrops, frames, media with camera
+// motion, grade, ticker, grain. Everything reads the Look, so each style family has its own
+// character rather than one template with different colours.
+import React from 'react';
+import {AbsoluteFill, Img, OffthreadVideo, interpolate, random, spring, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import {noise2D, noise3D} from '@remotion/noise';
 import {measureText} from '@remotion/layout-utils';
 import {FONTS, family, type FontKey} from './fonts';
-import {alpha, mix, type Look} from './look';
+import {alpha, mix, onColor, type Look} from './look';
+import type {Footage, Word} from '../types';
 
-// 1080x1920. No text in the top 250 px and the bottom 380 px (platform UI).
+// 1080x1920. Shorts UI: nothing important in the top 250 px, the bottom 380 px, or the right rail.
 export const W = 1080;
 export const H = 1920;
 export const SAFE_TOP = 250;
 export const SAFE_BOTTOM = H - 380; // 1540
-// Scene graphics live above the caption band.
-export const CONTENT = {top: 300, bottom: 1190, left: 84, right: W - 84};
-export const CONTENT_W = CONTENT.right - CONTENT.left;
+export const CONTENT = {top: 320, bottom: 1200, left: 84, right: 980};
+export const CONTENT_W = CONTENT.right - CONTENT.left; // 896
+export const CONTENT_H = CONTENT.bottom - CONTENT.top;
 
 export const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
+export const ease = (t: number) => 1 - (1 - t) ** 4; // out-quart
+export const easeIO = (t: number) => (t < 0.5 ? 8 * t ** 4 : 1 - (-2 * t + 2) ** 4 / 2);
+export const ramp = (frame: number, a: number, b: number) => interpolate(frame, [a, b], [0, 1], {...clamp, easing: ease});
 
-/** Spring entrance 0→1 starting at `delay` frames. */
-export const useIn = (delay = 0, snappy = true, stiffness?: number) => {
+/** Spring entrance 0..1 starting at `delay` frames. */
+export const useIn = (delay = 0, look?: Look, stiffness?: number) => {
 	const frame = useCurrentFrame();
 	const {fps} = useVideoConfig();
+	const snappy = look ? look.motion === 'snappy' : true;
 	return spring({frame: frame - delay, fps, config: snappy ? {damping: 14, stiffness: stiffness ?? 190, mass: 0.6} : {damping: 22, stiffness: stiffness ?? 110, mass: 0.9}});
 };
 
-export const ease = Easing.bezier(0.16, 1, 0.3, 1);
+export const isImage = (src: string) => /\.(jpe?g|png|webp)$/i.test(src);
 
-/** Largest font size (px) at which `text` fits in `width`, between min and max. */
-export function fitSize(text: string, width: number, font: FontKey, max: number, min = 40, caps = false): number {
+// ───────────────────────── text fitting ─────────────────────────
+
+export function textW(text: string, font: FontKey, size: number, caps: boolean): number {
 	const t = caps ? text.toUpperCase() : text;
+	const est = t.length * FONTS[font].width * size;
+	if (typeof document === 'undefined') return est;
 	const fam = family(font);
-	const estimate = Math.floor(width / (t.length * FONTS[font].width));
-	// measure only once the real font is in the document (measureText caches its results)
-	const ready = typeof document !== 'undefined' && document.fonts.check(`${FONTS[font].weight} 100px "${fam.split(',')[0].replace(/['"]/g, '')}"`, t);
-	if (ready) {
-		try {
-			const m = measureText({text: t, fontFamily: fam, fontSize: 100, fontWeight: String(FONTS[font].weight), letterSpacing: '0px'});
-			if (m.width > 0) return Math.max(min, Math.min(max, Math.floor((width / m.width) * 100)));
-		} catch {
-			/* fall back to the estimate */
-		}
+	const name = fam.split(',')[0].replace(/['"]/g, '');
+	try {
+		if (!document.fonts.check(`${FONTS[font].weight} 100px "${name}"`, t)) return est;
+		const m = measureText({text: t, fontFamily: fam, fontSize: 100, fontWeight: String(FONTS[font].weight), letterSpacing: '0px'});
+		return m.width > 0 ? (m.width * size) / 100 : est;
+	} catch {
+		return est;
 	}
-	return Math.max(min, Math.min(max, estimate));
 }
 
-/** Words to highlight: matches ignore case and punctuation. */
+/** Largest size at which one run of text fits a width (used for single-line labels). */
+export function fitSize(text: string, width: number, font: FontKey, max: number, min = 40, caps = false): number {
+	const w100 = textW(text, font, 100, caps);
+	return Math.max(min, Math.min(max, Math.floor((width / Math.max(1, w100)) * 100)));
+}
+
+export const GAP = 0.28; // word gap in em
+
+/** Split words into balanced lines (never one orphan word on the last line). */
+export function breakLines(words: string[], size: number, font: FontKey, caps: boolean, maxW: number): {lines: number[][]; widest: number} {
+	const ws = words.map((w) => textW(w, font, size, caps));
+	const gap = size * GAP;
+	const total = ws.reduce((a, b) => a + b, 0) + gap * Math.max(0, words.length - 1);
+	const L = Math.max(1, Math.ceil(total / maxW));
+	const target = total / L;
+	const lines: number[][] = [];
+	let cur: number[] = [];
+	let curW = 0;
+	ws.forEach((w, i) => {
+		const add = (cur.length ? gap : 0) + w;
+		if (cur.length && (curW + add > maxW || (lines.length < L - 1 && curW + add / 2 > target))) {
+			lines.push(cur);
+			cur = [];
+			curW = 0;
+		}
+		curW += (cur.length ? gap : 0) + w;
+		cur.push(i);
+	});
+	if (cur.length) lines.push(cur);
+	const widest = Math.max(...lines.map((l) => l.reduce((a, i) => a + ws[i], 0) + gap * (l.length - 1)), 0);
+	return {lines, widest};
+}
+
+/** Largest size (between min and max) at which the words fit in maxW x maxH. */
+export function fitBlock(words: string[], font: FontKey, caps: boolean, maxW: number, maxH: number, max: number, min: number, lh = 1.04) {
+	let size = max;
+	for (let i = 0; i < 40; i++) {
+		const r = breakLines(words, size, font, caps, maxW);
+		if (r.widest <= maxW + 1 && r.lines.length * size * lh <= maxH) return {size, ...r};
+		size = Math.floor(size * 0.94);
+		if (size <= min) break;
+	}
+	const r = breakLines(words, min, font, caps, maxW);
+	return {size: min, ...r};
+}
+
 export const norm = (w: string) => w.toLowerCase().replace(/[^0-9a-z%]/g, '');
 export const isEm = (word: string, em: string[]) => em.some((e) => e && (norm(e) === norm(word) || norm(e).split(' ').includes(norm(word))));
 
-/** Display text that rises in word by word; emphasized words get the accent and a marker sweep. */
-export const RiseText: React.FC<{
+/**
+ * Frame (relative to the scene) at which each headline word should land: the frame the same
+ * word is spoken, so the picture follows the voice. Words the narration did not say are spread
+ * between their neighbours.
+ */
+export function wordTimes(words: string[], spoken: Word[], sceneFrom: number, dur: number, lead = 3): number[] {
+	const out: (number | undefined)[] = [];
+	let cur = 0;
+	words.forEach((w) => {
+		const n = norm(w);
+		let hit = -1;
+		for (let j = cur; j < spoken.length; j++) {
+			const sn = norm(spoken[j].w);
+			if (n && sn && (sn === n || (n.length >= 4 && sn.slice(0, 4) === n.slice(0, 4)))) {
+				hit = j;
+				break;
+			}
+		}
+		if (hit >= 0) {
+			out.push(Math.max(0, spoken[hit].f - sceneFrom - lead));
+			cur = hit + 1;
+		} else out.push(undefined);
+	});
+	const res: number[] = [];
+	for (let i = 0; i < out.length; i++) {
+		if (out[i] !== undefined) {
+			res.push(out[i]!);
+			continue;
+		}
+		let a = i - 1;
+		while (a >= 0 && out[a] === undefined) a--;
+		let b = i + 1;
+		while (b < out.length && out[b] === undefined) b++;
+		const ta = a >= 0 ? res[a] : 2;
+		const tb = b < out.length ? out[b]! : Math.min(dur * 0.55, ta + 12 * (b - a));
+		res.push(Math.round(ta + ((tb - ta) * (i - a)) / (b - a)));
+	}
+	// keep it monotonic, and everything visible before the scene is half over
+	for (let i = 1; i < res.length; i++) res[i] = Math.max(res[i], res[i - 1]);
+	const cap = Math.max(8, dur * 0.6);
+	return res.map((t) => Math.min(t, cap));
+}
+
+// ───────────────────────── kinetic headline ─────────────────────────
+
+export type HeadProps = {
 	text: string;
 	em?: string[];
 	look: Look;
-	size: number;
-	delay?: number;
-	stagger?: number;
-	color?: string;
-	accent?: string;
+	times: number[];
+	maxW?: number;
+	maxH: number;
+	max: number;
+	min?: number;
 	align?: 'left' | 'center';
-	marker?: boolean;
-	lineHeight?: number;
-	width?: number;
-}> = ({text, em = [], look, size, delay = 0, stagger = 2.5, color, accent, align, marker = true, lineHeight = 1.02, width = CONTENT_W}) => {
+	color?: string;
+	onMedia?: boolean;
+	lh?: number;
+};
+
+export const Headline: React.FC<HeadProps> = ({text, em = [], look, times, maxW = CONTENT_W, maxH, max, min = 56, align = 'left', color, onMedia, lh = 1.04}) => {
 	const frame = useCurrentFrame();
 	const {fps} = useVideoConfig();
+	const fam = look.family;
 	const caps = FONTS[look.display].caps;
 	const words = text.split(/\s+/).filter(Boolean);
+	const {size, lines} = fitBlock(words, look.display, caps, maxW, maxH, max, min, lh);
+	const ink = color ?? look.ink;
+	const shadow = onMedia ? `0 ${size * 0.03}px ${size * 0.2}px rgba(0,0,0,0.55), 0 2px 3px rgba(0,0,0,0.35)` : undefined;
 	return (
-		<div
-			style={{
-				fontFamily: family(look.display),
-				fontWeight: FONTS[look.display].weight,
-				fontSize: size,
-				lineHeight,
-				color: color ?? look.ink,
-				textTransform: caps ? 'uppercase' : 'none',
-				letterSpacing: caps ? '0.01em' : '-0.02em',
-				textAlign: align ?? look.align,
-				width,
-				display: 'flex',
-				flexWrap: 'wrap',
-				justifyContent: (align ?? look.align) === 'center' ? 'center' : 'flex-start',
-				columnGap: size * 0.24,
-			}}
-		>
-			{words.map((w, i) => {
-				const d = delay + i * stagger;
-				const p = spring({frame: frame - d, fps, config: look.motion === 'snappy' ? {damping: 15, stiffness: 210, mass: 0.55} : {damping: 20, stiffness: 120}});
-				const hot = isEm(w, em);
-				const sweep = interpolate(frame, [d + 6, d + 16], [0, 1], {...clamp, easing: ease});
-				return (
-					<span key={i} style={{display: 'inline-block', overflow: 'hidden', paddingBottom: size * 0.08, marginBottom: -size * 0.08}}>
-						<span
-							style={{
-								display: 'inline-block',
-								position: 'relative',
-								transform: `translateY(${(1 - p) * 105}%) rotate(${(1 - p) * 6}deg)`,
-								color: hot ? (marker ? onMarker(look) : accent ?? look.accent) : undefined,
-							}}
-						>
-							{hot && marker ? (
-								<span
-									style={{
-										position: 'absolute',
-										left: -size * 0.08,
-										right: -size * 0.08,
-										top: '12%',
-										bottom: '6%',
-										background: accent ?? look.accent,
-										transformOrigin: 'left center',
-										transform: `scaleX(${sweep}) skewX(-6deg)`,
-										borderRadius: Math.min(look.radius, 14),
-										zIndex: 0,
-									}}
-								/>
-							) : null}
-							<span style={{position: 'relative', zIndex: 1}}>{w}</span>
-						</span>
-					</span>
-				);
-			})}
+		<div style={{width: maxW, display: 'flex', flexDirection: 'column', alignItems: align === 'center' ? 'center' : 'flex-start', fontFamily: family(look.display), fontWeight: FONTS[look.display].weight, fontSize: size, lineHeight: lh, color: ink, textTransform: caps ? 'uppercase' : 'none', letterSpacing: caps ? '0.01em' : '-0.025em', textShadow: shadow}}>
+			{lines.map((line, li) => (
+				<div key={li} style={{display: 'flex', columnGap: size * GAP, whiteSpace: 'nowrap'}}>
+					{line.map((wi) => {
+						const w = words[wi];
+						const t = times[wi] ?? 4 + wi * 5;
+						const p = spring({frame: frame - t, fps, config: fam === 'brutal' ? {damping: 12, stiffness: 260, mass: 0.5} : fam === 'night' ? {damping: 20, stiffness: 120, mass: 0.8} : {damping: 17, stiffness: 170, mass: 0.7}});
+						const hot = isEm(w, em);
+						const sweep = ramp(frame, t + 4, t + 14);
+						let style: React.CSSProperties = {};
+						let wrap: React.CSSProperties = {};
+						if (fam === 'poster') {
+							wrap = {overflow: 'hidden', paddingBottom: size * 0.1, marginBottom: -size * 0.1, paddingTop: size * 0.06, marginTop: -size * 0.06};
+							style = {transform: `translateY(${(1 - p) * 112}%) rotate(${(1 - p) * 5}deg)`, transformOrigin: 'left bottom'};
+						} else if (fam === 'night') {
+							style = {opacity: Math.min(1, p * 1.4), transform: `translateY(${(1 - p) * 46}px) scale(${0.94 + 0.06 * p})`, filter: `blur(${(1 - p) * 14}px)`};
+						} else if (fam === 'brutal') {
+							style = {opacity: Math.min(1, p * 4), transform: `scale(${1.7 - 0.7 * p}) rotate(${(1 - p) * (wi % 2 ? 7 : -7)}deg)`};
+						} else {
+							style = {opacity: Math.min(1, p * 1.5), transform: `translateX(${(1 - p) * -56}px)`};
+						}
+						return (
+							<span key={wi} style={{display: 'inline-block', ...wrap}}>
+								<span style={{display: 'inline-block', position: 'relative', ...style}}>
+									{hot && fam === 'poster' ? <span style={{position: 'absolute', left: -size * 0.1, right: -size * 0.1, top: '14%', bottom: '4%', background: look.accent, transformOrigin: 'left center', transform: `scaleX(${sweep}) skewX(-5deg)`, zIndex: 0}} /> : null}
+									{hot && fam === 'brutal' ? <span style={{position: 'absolute', left: -size * 0.12, right: -size * 0.12, top: '6%', bottom: '2%', background: look.accent, transform: `rotate(-2deg) scaleY(${Math.min(1, p * 2)})`, zIndex: 0, boxShadow: `${size * 0.06}px ${size * 0.06}px 0 #0A0A0A`}} /> : null}
+									<span
+										style={{
+											position: 'relative',
+											zIndex: 1,
+											color: hot ? (fam === 'poster' || fam === 'brutal' ? onColor(look.accent) : look.accent) : undefined,
+											textShadow: hot && fam === 'night' ? `0 0 ${size * 0.35}px ${alpha(look.accent, 0.7)}` : hot ? 'none' : undefined,
+										}}
+									>
+										{w}
+									</span>
+									{hot && fam === 'doc' ? <span style={{position: 'absolute', left: 0, bottom: size * 0.02, height: Math.max(5, size * 0.055), width: `${sweep * 100}%`, background: look.accent}} /> : null}
+								</span>
+							</span>
+						);
+					})}
+				</div>
+			))}
 		</div>
 	);
 };
 
-export const onMarker = (look: Look) => {
-	// text on the accent marker
-	const a = look.accent.replace('#', '');
-	const n = parseInt(a, 16);
-	const l = 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
-	return l > 150 ? '#0B0B0B' : '#FFFFFF';
-};
-
-/** Small uppercase label used above diagrams and charts. */
+/** Small kicker line (family styled) used above headlines. */
 export const Kicker: React.FC<{text: string; look: Look; delay?: number; color?: string}> = ({text, look, delay = 0, color}) => {
-	const p = useIn(delay, look.motion === 'snappy');
+	const p = useIn(delay, look);
+	const c = color ?? (look.family === 'brutal' ? look.ink : look.accentInk);
 	return (
-		<div
-			style={{
-				display: 'inline-flex',
-				alignItems: 'center',
-				gap: 14,
-				fontFamily: family(look.body),
-				fontWeight: 700,
-				fontSize: 34,
-				letterSpacing: '0.16em',
-				textTransform: 'uppercase',
-				color: color ?? look.accent,
-				opacity: p,
-				transform: `translateX(${(1 - p) * -30}px)`,
-			}}
-		>
-			<span style={{width: 44 * p, height: 5, background: color ?? look.accent, borderRadius: 3}} />
+		<div style={{display: 'inline-flex', alignItems: 'center', gap: 16, fontFamily: family(look.body), fontWeight: 800, fontSize: 34, letterSpacing: '0.18em', textTransform: 'uppercase', color: c, opacity: p, transform: `translateX(${(1 - p) * -30}px)`}}>
+			<span style={{width: 56 * p, height: look.family === 'poster' ? 6 : 4, background: c}} />
 			{text}
 		</div>
 	);
 };
 
-// ───────────────────────── backdrops ─────────────────────────
+// ───────────────────────── backdrops (when a scene has no footage) ─────────────────────────
 
-/** Animated designed background. `t` = absolute frame so motion continues across scenes. */
-export const Backdrop: React.FC<{look: Look; t: number; seed: string; shade?: number}> = ({look, t, seed, shade = 0}) => {
-	const base = shade ? mix(look.bg, look.bg2, Math.min(1, shade)) : look.bg;
-	const line = alpha(look.ink, look.dark ? 0.07 : 0.09);
-	const glowA = alpha(look.accent, look.dark ? 0.32 : 0.22);
-	const glowB = alpha(look.accent2, look.dark ? 0.22 : 0.16);
-	const nx = (k: number) => noise2D(seed + k, t / 240, k) * 160;
-	const blobs = (
-		<>
-			<div style={{position: 'absolute', width: 1100, height: 1100, left: -380 + nx(1), top: -260 + nx(2), borderRadius: '50%', background: `radial-gradient(circle, ${glowA} 0%, transparent 62%)`}} />
-			<div style={{position: 'absolute', width: 1200, height: 1200, left: 300 + nx(3), top: 980 + nx(4), borderRadius: '50%', background: `radial-gradient(circle, ${glowB} 0%, transparent 60%)`}} />
-		</>
-	);
-	let pattern: React.ReactNode = null;
-	switch (look.backdrop) {
-		case 'grid': {
-			const off = (t * 0.6) % 90;
-			pattern = (
-				<div
-					style={{
-						position: 'absolute',
-						inset: -200,
-						backgroundImage: `linear-gradient(${line} 2px, transparent 2px), linear-gradient(90deg, ${line} 2px, transparent 2px)`,
-						backgroundSize: '90px 90px',
-						backgroundPosition: `0 ${off}px`,
-						transform: 'perspective(900px) rotateX(38deg) translateY(380px) scale(1.6)',
-						maskImage: 'linear-gradient(to bottom, transparent 0%, black 45%, black 100%)',
-					}}
-				/>
-			);
-			break;
-		}
-		case 'dots': {
-			const off = (t * 0.35) % 48;
-			pattern = (
-				<div
-					style={{
-						position: 'absolute',
-						inset: -60,
-						backgroundImage: `radial-gradient(${alpha(look.ink, look.dark ? 0.16 : 0.18)} 2.4px, transparent 2.6px)`,
-						backgroundSize: '48px 48px',
-						backgroundPosition: `${off}px ${off}px`,
-						maskImage: 'radial-gradient(ellipse at 50% 40%, black 20%, transparent 75%)',
-					}}
-				/>
-			);
-			break;
-		}
-		case 'stripes': {
-			const off = (t * 0.8) % 120;
-			pattern = (
-				<div
-					style={{
-						position: 'absolute',
-						inset: -400,
-						backgroundImage: `repeating-linear-gradient(-32deg, ${line} 0px, ${line} 26px, transparent 26px, transparent 120px)`,
-						backgroundPosition: `${off}px 0`,
-						maskImage: 'linear-gradient(160deg, black 0%, transparent 55%)',
-					}}
-				/>
-			);
-			break;
-		}
-		case 'rings': {
-			const s = 1 + ((t % 180) / 180) * 0.12;
-			pattern = (
-				<div
-					style={{
-						position: 'absolute',
-						left: '50%',
-						top: '38%',
-						width: 2600,
-						height: 2600,
-						marginLeft: -1300,
-						marginTop: -1300,
-						transform: `scale(${s})`,
-						backgroundImage: `repeating-radial-gradient(circle, transparent 0px, transparent 70px, ${line} 70px, ${line} 73px)`,
-						maskImage: 'radial-gradient(circle, black 0%, transparent 60%)',
-					}}
-				/>
-			);
-			break;
-		}
-		case 'beams': {
-			pattern = (
-				<>
-					{[0, 1, 2, 3].map((k) => (
-						<div
-							key={k}
-							style={{
-								position: 'absolute',
-								top: -400,
-								left: 120 + k * 260 + noise2D(seed + 'b' + k, t / 200, 0) * 80,
-								width: 140,
-								height: 2800,
-								background: `linear-gradient(to bottom, transparent, ${alpha(k % 2 ? look.accent2 : look.accent, 0.1)}, transparent)`,
-								transform: `rotate(${18 + k * 3}deg)`,
-							}}
-						/>
-					))}
-				</>
-			);
-			break;
-		}
-		case 'topo': {
-			pattern = <Topo look={look} t={t} seed={seed} />;
-			break;
-		}
-		default:
-			pattern = null; // mesh: blobs only
+export const Art: React.FC<{look: Look; t: number; seed: string; index: number}> = ({look, t, seed, index}) => {
+	const v = index % 3;
+	const n = (k: number, amp = 140) => noise2D(seed + k, t / 260, k) * amp;
+	if (look.family === 'poster') {
+		const dots = alpha(look.ink, 0.22);
+		return (
+			<AbsoluteFill style={{background: `linear-gradient(175deg, ${look.bg} 0%, ${look.bg2} 100%)`, overflow: 'hidden'}}>
+				<div style={{position: 'absolute', width: 980, height: 980, borderRadius: '50%', background: alpha(look.accent2, 0.2), left: v === 0 ? -380 + n(1, 60) : v === 1 ? 520 : 140, top: v === 2 ? 1180 + n(2, 60) : v === 1 ? 160 : 940, transform: `scale(${1 + Math.sin(t / 90) * 0.04})`}} />
+				<div style={{position: 'absolute', width: 520, height: 520, right: v === 1 ? 'auto' : -90, left: v === 1 ? -120 : 'auto', top: v === 0 ? 240 : 1040, backgroundImage: `radial-gradient(${dots} 3.2px, transparent 3.6px)`, backgroundSize: '26px 26px', transform: `translate(${(t * 0.25) % 26}px, ${(t * 0.15) % 26}px)`, maskImage: 'radial-gradient(circle, black 30%, transparent 72%)'}} />
+				<div style={{position: 'absolute', left: 60, right: 60, top: 262, height: 6, background: look.ink}} />
+				<div style={{position: 'absolute', left: 60, right: 60, top: 280, height: 2, background: look.ink}} />
+			</AbsoluteFill>
+		);
 	}
+	if (look.family === 'night') {
+		const cols = [look.accent, look.accent2];
+		return (
+			<AbsoluteFill style={{background: look.bg, overflow: 'hidden'}}>
+				<div style={{position: 'absolute', width: 1500, height: 1500, left: -420 + n(1), top: -300 + n(2), borderRadius: '50%', background: `radial-gradient(circle, ${alpha(look.accent, 0.34)} 0%, transparent 62%)`}} />
+				<div style={{position: 'absolute', width: 1400, height: 1400, left: 200 + n(3), top: 760 + n(4), borderRadius: '50%', background: `radial-gradient(circle, ${alpha(look.accent2, 0.26)} 0%, transparent 60%)`}} />
+				<div style={{position: 'absolute', left: -300, right: -300, bottom: -100, height: 900, backgroundImage: `linear-gradient(${alpha(look.ink, 0.12)} 2px, transparent 2px), linear-gradient(90deg, ${alpha(look.ink, 0.12)} 2px, transparent 2px)`, backgroundSize: '110px 110px', backgroundPosition: `0 ${(t * 1.4) % 110}px`, transform: 'perspective(700px) rotateX(62deg)', transformOrigin: '50% 100%', maskImage: 'linear-gradient(to top, black 10%, transparent 80%)'}} />
+				{Array.from({length: 14}, (_, i) => {
+					const x = random(seed + 'bx' + i) * W;
+					const y = ((random(seed + 'by' + i) * H - t * (0.25 + random(seed + 'bs' + i) * 0.5)) % H + H) % H;
+					const r = 6 + random(seed + 'br' + i) * 22;
+					return <div key={i} style={{position: 'absolute', left: x, top: y, width: r, height: r, borderRadius: '50%', background: alpha(cols[i % 2], 0.45), filter: `blur(${r > 16 ? 3 : 0}px)`}} />;
+				})}
+			</AbsoluteFill>
+		);
+	}
+	if (look.family === 'brutal') {
+		// decoration lives in the top and bottom margins only, never behind the content
+		const rot = v === 0 ? -4 : v === 1 ? 3 : -2;
+		const side = index % 2 === 0;
+		return (
+			<AbsoluteFill style={{background: look.bg, overflow: 'hidden'}}>
+				<div style={{position: 'absolute', left: -200, right: -200, top: 74 + v * 14, height: 120, background: '#0A0A0A', transform: `rotate(${rot}deg) translateX(${Math.sin(t / 70) * 30}px)`}} />
+				<div style={{position: 'absolute', width: 640, height: 640, borderRadius: '50%', border: '12px solid #0A0A0A', background: look.accent, left: side ? 'auto' : -200, right: side ? -200 : 'auto', top: 1440, transform: `rotate(${t * 0.6}deg) scale(${1 + Math.sin(t / 50) * 0.03})`}}>
+					<div style={{position: 'absolute', inset: 80, borderRadius: '50%', border: '10px solid #0A0A0A'}} />
+				</div>
+				<div style={{position: 'absolute', left: side ? 40 : 'auto', right: side ? 'auto' : 40, top: 1600, width: 360, height: 100, backgroundImage: 'repeating-linear-gradient(45deg, #0A0A0A 0 14px, transparent 14px 28px)'}} />
+			</AbsoluteFill>
+		);
+	}
+	// doc
 	return (
-		<AbsoluteFill style={{background: `linear-gradient(170deg, ${base} 0%, ${mix(base, look.bg2, 0.7)} 100%)`, overflow: 'hidden'}}>
-			{blobs}
-			{pattern}
+		<AbsoluteFill style={{background: `linear-gradient(${160 + v * 10}deg, ${look.bg2} 0%, ${look.bg} 70%)`, overflow: 'hidden'}}>
+			<div style={{position: 'absolute', top: -300, bottom: -300, width: 420, left: ((t * 2.2 + index * 300) % 1700) - 420, background: `linear-gradient(90deg, transparent, ${alpha(look.accent2, 0.1)}, transparent)`, transform: 'rotate(14deg)'}} />
+			{[0, 1, 2].map((k) => (
+				<div key={k} style={{position: 'absolute', left: 0, right: 0, top: 360 + k * 380, height: 1, background: alpha(look.ink, 0.1)}} />
+			))}
+			<CropMarks look={look} />
 		</AbsoluteFill>
 	);
 };
 
-const Topo: React.FC<{look: Look; t: number; seed: string}> = ({look, t, seed}) => {
-	const paths = useMemo(() => {
-		const out: string[] = [];
-		for (let k = 0; k < 14; k++) {
-			let d = '';
-			for (let x = -40; x <= W + 40; x += 40) {
-				const y = 200 + k * 130 + noise2D(seed + k, x / 500, k * 0.3) * 70;
-				d += `${x === -40 ? 'M' : 'L'}${x},${y.toFixed(1)} `;
-			}
-			out.push(d);
-		}
-		return out;
-	}, [seed]);
+/** Viewfinder corner ticks (documentary family). */
+export const CropMarks: React.FC<{look: Look; inset?: number}> = ({look, inset = 56}) => {
+	const c = alpha(look.ink, 0.55);
+	const tick = (st: React.CSSProperties) => <div style={{position: 'absolute', width: 54, height: 54, ...st}} />;
 	return (
-		<svg width={W} height={H} style={{position: 'absolute', inset: 0, transform: `translateY(${(t * 0.4) % 130}px)`}}>
-			{paths.map((d, i) => (
-				<path key={i} d={d} fill="none" stroke={alpha(look.ink, look.dark ? 0.08 : 0.1)} strokeWidth={2} />
-			))}
-		</svg>
+		<AbsoluteFill style={{pointerEvents: 'none'}}>
+			{tick({left: inset, top: 306, borderLeft: `3px solid ${c}`, borderTop: `3px solid ${c}`})}
+			{tick({right: inset, top: 306, borderRight: `3px solid ${c}`, borderTop: `3px solid ${c}`})}
+			{tick({left: inset, top: 1160, borderLeft: `3px solid ${c}`, borderBottom: `3px solid ${c}`})}
+			{tick({right: inset, top: 1160, borderRight: `3px solid ${c}`, borderBottom: `3px solid ${c}`})}
+		</AbsoluteFill>
+	);
+};
+
+// ───────────────────────── frames, media, grade ─────────────────────────
+
+/** A framed surface: border, shadow and corners are the family's own. */
+export const Frame: React.FC<{look: Look; style?: React.CSSProperties; children?: React.ReactNode; fill?: string; tape?: boolean}> = ({look, style, children, fill, tape}) => {
+	const f = look.family;
+	const base: React.CSSProperties = {position: 'relative', background: fill ?? look.card, color: look.cardInk, borderRadius: look.radius};
+	if (f === 'poster') Object.assign(base, {border: `${look.border}px solid ${look.line}`, boxShadow: `14px 14px 0 ${look.line}`});
+	else if (f === 'night') Object.assign(base, {border: `${look.border}px solid ${look.line}`, boxShadow: `0 0 90px ${alpha(look.accent, 0.3)}, 0 40px 90px rgba(0,0,0,0.5)`, backdropFilter: 'blur(14px)'});
+	else if (f === 'brutal') Object.assign(base, {border: `${look.border}px solid #0A0A0A`, boxShadow: '18px 18px 0 #0A0A0A'});
+	else Object.assign(base, {border: `1px solid ${look.line}`, boxShadow: '0 30px 80px rgba(0,0,0,0.45)'});
+	return (
+		<div style={{...base, ...style}}>
+			{children}
+			{tape && f === 'poster' ? (
+				<>
+					<div style={{position: 'absolute', top: -26, left: 40, width: 150, height: 46, background: alpha(look.accent, 0.78), transform: 'rotate(-5deg)'}} />
+					<div style={{position: 'absolute', top: -22, right: 50, width: 120, height: 42, background: alpha(look.accent, 0.78), transform: 'rotate(6deg)'}} />
+				</>
+			) : null}
+		</div>
+	);
+};
+
+/** Footage or photo with its own camera move (push, drift, pull-back), never a still. */
+export const Media: React.FC<{f: Footage; dur: number; variant: number; hook?: boolean; style?: React.CSSProperties; strength?: number}> = ({f, dur, variant, hook, style, strength = 1}) => {
+	const frame = useCurrentFrame();
+	const img = f.kind === 'image' || isImage(f.src);
+	const k = img ? 1 : 0.55;
+	const t = interpolate(frame, [0, Math.max(1, dur)], [0, 1], clamp);
+	const mode = (variant + (hook ? 1 : 0)) % 4; // push in, drift left, pull back, drift right
+	const z0 = mode === 2 ? 1 + 0.16 * k * strength : 1.02;
+	const z1 = mode === 2 ? 1.02 : 1.02 + 0.15 * k * strength;
+	const z = z0 + (z1 - z0) * t;
+	const px = (mode === 1 ? -1 : mode === 3 ? 1 : 0) * (t - 0.5) * 70 * k * strength;
+	const py = (mode === 0 ? -1 : 0) * (t - 0.5) * 40 * k * strength;
+	const common: React.CSSProperties = {width: '100%', height: '100%', objectFit: 'cover', transform: `translate(${px}px, ${py}px) scale(${z})`, ...style};
+	return img ? <Img src={staticFile(f.src)} style={{...common, objectPosition: '50% 38%'}} /> : <OffthreadVideo src={staticFile(f.src)} muted style={common} />;
+};
+
+/** Family colour grade and readability scrims over footage. `top`/`bottom` say where text sits. */
+export const Grade: React.FC<{look: Look; top?: number; bottom?: number}> = ({look, top = 0.45, bottom = 0.55}) => {
+	const f = look.family;
+	const scrimC = f === 'poster' ? look.ink : f === 'brutal' ? '#000000' : look.bg;
+	return (
+		<>
+			{f === 'night' ? <AbsoluteFill style={{background: `linear-gradient(135deg, ${alpha(look.accent, 0.22)}, ${alpha(look.accent2, 0.12)})`, mixBlendMode: 'color'}} /> : null}
+			{f === 'doc' ? <AbsoluteFill style={{background: alpha(look.bg2, 0.35), mixBlendMode: 'multiply'}} /> : null}
+			{f === 'poster' ? <AbsoluteFill style={{background: alpha('#F2D9A8', 0.16), mixBlendMode: 'multiply'}} /> : null}
+			<AbsoluteFill style={{background: `linear-gradient(180deg, ${alpha(scrimC, top)} 0%, ${alpha(scrimC, 0)} 34%, ${alpha(scrimC, 0)} 52%, ${alpha(scrimC, bottom)} 100%)`}} />
+		</>
+	);
+};
+
+/** Scrolling strip of repeated text (brutal family). */
+export const Ticker: React.FC<{text: string; look: Look; y: number; rot?: number; bg?: string; fg?: string; size?: number; dir?: number}> = ({text, look, y, rot = -3, bg, fg, size = 74, dir = 1}) => {
+	const frame = useCurrentFrame();
+	const bgc = bg ?? '#0A0A0A';
+	const unit = `${text.toUpperCase()}   ✱   `;
+	const wU = textW(unit, look.display, size, true);
+	const reps = Math.ceil((W + 600) / Math.max(200, wU)) + 2;
+	const x = -((frame * 7 * dir) % wU);
+	return (
+		<div style={{position: 'absolute', left: -200, right: -200, top: y, height: size * 1.5, background: bgc, transform: `rotate(${rot}deg)`, overflow: 'hidden', display: 'flex', alignItems: 'center'}}>
+			<div style={{whiteSpace: 'nowrap', transform: `translateX(${x + 200}px)`, fontFamily: family(look.display), fontWeight: FONTS[look.display].weight, fontSize: size, color: fg ?? look.bg, letterSpacing: '0.02em'}}>{unit.repeat(reps)}</div>
+		</div>
 	);
 };
 
@@ -314,10 +382,12 @@ export const Grain: React.FC<{amount: number; dark: boolean}> = ({amount, dark})
 				</filter>
 				<rect width="100%" height="100%" filter={`url(#g${seed})`} />
 			</svg>
-			<AbsoluteFill style={{background: 'radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(0,0,0,0.32) 100%)'}} />
+			{dark ? <AbsoluteFill style={{background: 'radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(0,0,0,0.32) 100%)'}} /> : null}
 		</AbsoluteFill>
 	);
 };
+
+export {mix, alpha, onColor};
 
 // ───────────────────────── icons ─────────────────────────
 // Simple line icons drawn for NORS (24x24 grid, stroke).

@@ -94,7 +94,9 @@ def is_data(st):
 
 
 def main():
-    out, credits = {}, []
+    # photos.py runs first and may already have filled some steps (kept as they are)
+    out = json.load(open(f"{work}/footage.json")) if os.path.exists(f"{work}/footage.json") else {}
+    credits = []
     if not KEY:
         print("footage key missing, 0 clips")
         json.dump(out, open(f"{work}/footage.json", "w"))
@@ -109,7 +111,7 @@ def main():
         if len(out) >= limit or time.time() - T0 > BUDGET or i >= len(tsteps):
             break
         q = query_of(st)
-        if not q or is_data(st):
+        if str(i) in out or not q or is_data(st):
             continue
         seg = float(tsteps[i]["dur"]) + 1.2
         try:
@@ -157,7 +159,7 @@ def main():
             print("step", i, "footage", mode, int(sharp))
             break
     json.dump(out, open(f"{work}/footage.json", "w"))
-    open(f"{work}/credits.txt", "w").write("\n".join(credits))
+    open(f"{work}/credits.txt", "a").write("\n".join(credits))
     print("footage steps", len(out), "of", len(steps))
 
 

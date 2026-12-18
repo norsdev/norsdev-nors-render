@@ -15,7 +15,8 @@ export type Step = Record<string, unknown> & {
 
 export type Footage = {
 	src: string; // path under public/
-	mode: 'full' | 'window'; // full = sharp enough for a 9:16 crop; window = framed 16:9 card
+	kind?: 'video' | 'image'; // default: video (a .jpg/.png/.webp src is an image either way)
+	mode: 'full' | 'window'; // full = sharp enough for a 9:16 crop; window = framed card (wide media)
 	dur: number; // seconds available
 };
 

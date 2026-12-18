@@ -13,29 +13,22 @@ import {presentationFor, timingFor} from './transitions';
 import {Grain} from './lib/ui';
 import {family, fontsDone} from './lib/fonts';
 import type {SceneProps} from './scenes/common';
-import {Statement, Kinetic, Fact, Quiz, Split} from './scenes/TextScenes';
-import {Stat, Bars, Table, Timer} from './scenes/DataScenes';
-import {Flow, List, Schematic} from './scenes/DiagramScenes';
-import {FootageScene} from './scenes/FootageScene';
+import {MediaScene} from './scenes/MediaScene';
+import {TypeScene} from './scenes/TypeScene';
+import {StatScene, BarsScene, StepsScene, QuizScene, SplitScene} from './scenes/DataScenes';
 
 const SCENES: Record<Kind, React.FC<SceneProps>> = {
-	statement: Statement,
-	kinetic: Kinetic,
-	fact: Fact,
-	quiz: Quiz,
-	split: Split,
-	stat: Stat,
-	bars: Bars,
-	table: Table,
-	timer: Timer,
-	flow: Flow,
-	list: List,
-	schematic: Schematic,
-	footage: FootageScene,
+	media: MediaScene,
+	type: TypeScene,
+	stat: StatScene,
+	bars: BarsScene,
+	steps: StepsScene,
+	quiz: QuizScene,
+	split: SplitScene,
 };
 
 export const NorsShort: React.FC<NorsProps> = (props) => {
-	const look = useMemo(() => makeLook(props.seed, props.storyLook, props.category), [props.seed, props.storyLook, props.category]);
+	const look = useMemo(() => makeLook(props.seed, props.storyLook), [props.seed, props.storyLook]);
 	const {scenes, cues} = useMemo(() => plan(props, look), [props, look]);
 	// hold the first frame until this video's fonts are in, so text fitting measures real glyphs
 	const [handle] = useState(() => delayRender('NORS fonts'));
@@ -85,7 +78,7 @@ export const NorsShort: React.FC<NorsProps> = (props) => {
 			);
 		} else {
 			items.push(
-				<TransitionSeries.Transition key={`t${i}`} timing={timingFor(a.frames, look.motion === 'smooth')} presentation={presentationFor(a.kind, a.dir, look.dark ? '#FFFFFF' : look.accent)} />,
+				<TransitionSeries.Transition key={`t${i}`} timing={timingFor(a.frames, look.motion === 'smooth')} presentation={presentationFor(a.kind, a.dir, look.family === 'brutal' ? '#FFFFFF' : look.dark ? '#FFFFFF' : look.accent)} />,
 			);
 		}
 	});
