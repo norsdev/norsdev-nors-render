@@ -80,3 +80,31 @@ export type NorsProps = {
 	sfx: boolean; // synthesized sound effects present in public/sfx/
 	lightLeaks?: boolean; // WebGL overlays at a few cuts
 };
+
+/** Input of the Tutorial composition (scripts/build_tutorial_props.py): a phone screen recording presented by the mascot. */
+export type TutorialPhase = {
+	role: 'hook' | 'step' | 'benefit' | 'cta';
+	step?: number; // 1-based, for role 'step'
+	from: number;
+	dur: number;
+	pose: string;
+	mood: string;
+};
+export type TutorialProps = {
+	fps: number;
+	width: number;
+	height: number;
+	totalFrames: number;
+	seed: string;
+	words: Word[];
+	narration: string; // path under public/
+	music?: string | null;
+	musicVolume?: number;
+	sfx: boolean;
+	screen: string; // path under public/: the recording, already retimed to the video timeline (frame 0 = video frame 0)
+	phases: TutorialPhase[];
+	badges: string[]; // step badge labels
+	hook: {text: string; em: string[]; before?: string | null; after?: string | null; until: number}; // images under public/, hook visible until frame `until`
+	endCard: {url: string; line: string; from: number};
+	taps: {f: number; x: number; y: number}[]; // key taps on the video timeline, x/y 0..1 of the screen
+};

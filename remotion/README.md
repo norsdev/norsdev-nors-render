@@ -85,3 +85,22 @@ npx remotion render src/index.ts NorsShort out/video.mp4 --props=public/job/prop
 ```
 Offline font mode for machines without access to Google Fonts: `node scripts/fetch_fonts.mjs`
 once, then render with `NORS_LOCAL_FONTS=1` in an env file.
+
+## Tutorial Shorts (composition `Tutorial`)
+
+A "how to use this tool" Short: a real phone screen recording in a device frame, presented by Noru, who points at the current step.
+Nothing about a specific tool is stored in this repo: the recipe, step labels, hook text and link arrive in the storyboard
+(`scene.tutorial`, from `/api/render-scene`) at run time.
+
+1. `.github/render2d/prep.py` + `align.py` - narration (Gemini TTS via NORS) and word timing, as for every video.
+2. `.github/tutorial/record.mjs` - generic Playwright recipe runner. iPhone 13 viewport, slow actions with a visible finger
+   (tap indicator drawn in the page), `recordVideo`; writes `screen.mp4`, `events.json` (phases, key taps, waits) and still shots.
+   `samples.mjs` draws neutral sample files (object photo, portrait illustration, document page, landscape, numbered PDF) at run time.
+   Actions: `phase upload tap type select wait scroll hold shot download` (see the header of `record.mjs`).
+3. `scripts/build_tutorial_props.py` - re-times the recording onto the narration (waits are sped up, short steps are held on
+   the last frame), maps key taps to output frames, writes `public/job/props.json`.
+4. `npx remotion render src/index.ts Tutorial out/video.mp4 --props=public/job/props.json`.
+
+Layout: sticker hook of at most 2 s (result first: before/after wipe), step badges across the top (1 / 2 / 3 light up with the
+narration), phone with zoom-ins on every key tap, Noru on the left, word-synced captions, end card with the link. At most 40 s.
+CI job: `tutorial` in `render-2d.yml` (claimed from the queue; `/api/render-claim` returns `kind: "tutorial"`).
