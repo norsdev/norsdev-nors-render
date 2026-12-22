@@ -1,0 +1,94 @@
+# 3D story pictures, drawn in parallel: tasks.json in the encrypted bundle lists what each machine draws.
+# The video is assembled elsewhere from the encrypted frames.
+# This repo is public: the story files (branch "bundles") and the frames are encrypted, the key comes from
+# NORS over GitHub OIDC at run time, and logs carry counts only.
+name: Story 3D frames
+
+on:
+  workflow_dispatch:
+    inputs:
+      code: { description: "Story code (ST-001)", required: true }
+      shards: { description: "Machines (1-15)", required: false, default: "10" }
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: story3d-frames-${{ inputs.code }}
+  cancel-in-progress: false
+
+env:
+  CODE: ${{ inputs.code }}
+  SHARDS: ${{ inputs.shards }}
+  BLENDER_SHA256: 3a64efd1982465395abab4259b4091d5c8c56054c7267e9633e4f702a71ea3f4
+
+defaults:
+  run: { shell: bash } # turns on pipefail
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read }
+    outputs:
+      list: ${{ steps.p.outputs.list }}
+      ref: ${{ steps.p.outputs.ref }}
+    steps:
+      - id: p
+        run: |
+          [[ "$CODE" =~ ^ST-[0-9]{3,6}$ ]] || { echo "bad code"; exit 1; }
+          [[ "$SHARDS" =~ ^([1-9]|1[0-5])$ ]] || { echo "bad shards"; exit 1; }
+          echo "list=$(python3 -c 'import json,os; print(json.dumps(list(range(int(os.environ["SHARDS"])))))')" >> "$GITHUB_OUTPUT"
+          # One fixed version of the story files for every machine
+          REF=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/bundles | cut -f1)
+          [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || { echo "no bundles branch"; exit 1; }
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: blender
+        with: { path: ~/blender.tar.xz, key: blender-4.2.3 }
+      - if: steps.blender.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL --retry 4 -o ~/blender.tar.xz https://download.blender.org/release/Blender4.2/blender-4.2.3-linux-x64.tar.xz
+          echo "$BLENDER_SHA256  $HOME/blender.tar.xz" | sha256sum -c
+
+  frames:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.list) }}
+    env:
+      SHARD: ${{ matrix.shard }}
+      BUNDLE_REF: ${{ needs.plan.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github }
+      - uses: actions/cache/restore@v4
+        with: { path: ~/blender.tar.xz, key: blender-4.2.3, fail-on-cache-miss: true }
+      - name: Tools
+        run: |
+          echo "$BLENDER_SHA256  $HOME/blender.tar.xz" | sha256sum -c
+          mkdir -p ~/blender && tar -xJf ~/blender.tar.xz -C ~/blender --strip-components=1
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxi6 libxrender1 libxkbcommon0 libsm6 libgl1 libxxf86vm1 libxfixes3 libegl1 >/dev/null
+      - name: Story files
+        run: .github/scripts/story-bundle.sh story
+      - name: Draw frames
+        run: |
+          # each task: [plan file, slice i/n of its frames]
+          python3 -c 'import json,os,re
+          for p,x in json.load(open("story/tasks.json"))[int(os.environ["SHARD"])]:
+              assert re.fullmatch(r"s[0-9a-z]{1,8}",p) and re.fullmatch(r"[0-9]+/[0-9]+",x); print(p,x)' > "$RUNNER_TEMP/tasks"
+          while read -r P X; do
+            mkdir -p "frames/$P"
+            (cd story/engine && env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL ~/blender/blender -b --threads 0 --python-exit-code 1 -P take_render.py -- "../$P.plan.json" "$GITHUB_WORKSPACE/frames/$P" --shard "$X" < /dev/null > "$RUNNER_TEMP/blender.log" 2>&1) || {
+              grep -oE "^[A-Za-z]+Error|line [0-9]+" "$RUNNER_TEMP/blender.log" | tail -5; exit 1; }
+            grep -oE "TOTALRENDER [0-9]+s [0-9]+ frames" "$RUNNER_TEMP/blender.log" || true
+          done < "$RUNNER_TEMP/tasks"
+          N=$(find frames -name "*.jpg" -size +1k | wc -l); echo "frames $N"; [ "$N" -gt 0 ]
+          tar cf - -C frames . | openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:"$RUNNER_TEMP/k" -out "frames-$SHARD.bin"
+      - uses: actions/upload-artifact@v4
+        with: { name: "frames-${{ matrix.shard }}", path: "frames-${{ matrix.shard }}.bin", retention-days: 3 }
+
