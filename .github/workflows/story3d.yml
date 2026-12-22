@@ -95,8 +95,10 @@ jobs:
         with: { sparse-checkout: .github }
       - name: Tools
         run: |
-          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
-          pip install -q numpy==2.2.6 pillow==11.3.0
+          # ffmpeg from a pip wheel: apt took over 6 minutes here
+          pip install -q numpy==2.2.6 pillow==11.3.0 imageio-ffmpeg==0.6.0
+          mkdir -p ~/bin && ln -sf "$(python3 -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')" ~/bin/ffmpeg && echo "$HOME/bin" >> "$GITHUB_PATH"
+          ~/bin/ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx264
       - name: Story files
         run: .github/scripts/story-bundle.sh story
       - uses: actions/download-artifact@v4
@@ -108,7 +110,7 @@ jobs:
           for p in parts/*.bin; do openssl enc -d -aes-256-cbc -pbkdf2 -pass file:"$RUNNER_TEMP/k" -in "$p" | tar xf - -C frames; done
           echo "frames $(ls frames | wc -l)"
           env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL python3 story/post.py "$PWD/frames" "$PWD/video.mp4" > post.log 2>&1 || { grep -oE "^[A-Za-z]+Error|line [0-9]+" post.log | tail -5; exit 1; }
-          ffprobe -v error -show_entries format=duration:stream=codec_name,width,height,r_frame_rate -of compact video.mp4
+          ffmpeg -hide_banner -i video.mp4 -f null - 2>&1 | grep -oE "Duration: [0-9:.]+|[0-9]{3,4}x[0-9]{3,4}|frame= *[0-9]+" | tail -4
           openssl enc -aes-256-cbc -pbkdf2 -salt -pass file:"$RUNNER_TEMP/k" -in video.mp4 -out video.bin
       - uses: actions/upload-artifact@v4
         with: { name: video, path: video.bin, retention-days: 7 }
