@@ -73,6 +73,8 @@ jobs:
         run: |
           export NORS_TOKEN=$(.github/scripts/oidc-token.sh)
           python3 .github/render2d/prep.py work
+          # A tutorial storyboard has no characters or cards for this renderer: it would come out as an empty room
+          python3 -c "import json,sys; sys.exit(1 if json.load(open('work/scene.json')).get('tutorial') else 0)" || { echo "storyboard is a tutorial: run with kind=tutorial"; exit 1; }
       - uses: actions/cache@v4
         with: { path: ~/.cache/huggingface, key: whisper-small-v1 }
       - name: Exact word timing (speech recognition)
