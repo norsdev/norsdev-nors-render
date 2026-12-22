@@ -189,7 +189,7 @@ jobs:
         run: |
           command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
           cd remotion && npm ci --no-audit --no-fund && cd ..
-          cd .github/tutorial && npm init -y >/dev/null && npm pkg set type=module && npm i -s playwright@1.49.1
+          cd .github/tutorial && npm init -y >/dev/null && npm pkg set type=module && npm i -s playwright@1.49.1 && npx playwright install ffmpeg >/dev/null
       - name: Storyboard, narration, timeline
         run: |
           export NORS_TOKEN=$(.github/scripts/oidc-token.sh)
