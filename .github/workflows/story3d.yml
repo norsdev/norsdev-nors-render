@@ -93,10 +93,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { sparse-checkout: .github }
+      - uses: actions/cache@v4
+        with: { path: ~/py, key: story3d-py-1 }
       - name: Tools
         run: |
-          # ffmpeg from a pip wheel: apt took over 6 minutes here
-          pip install -q numpy==2.2.6 pillow==11.3.0 imageio-ffmpeg==0.6.0
+          # Downloads here take 4 to 6 minutes, so the packages (with their ffmpeg binary) are cached
+          [ -d ~/py/imageio_ffmpeg ] || pip install -q --target ~/py numpy==2.2.6 pillow==11.3.0 imageio-ffmpeg==0.6.0
+          export PYTHONPATH="$HOME/py"; echo "PYTHONPATH=$HOME/py" >> "$GITHUB_ENV"
           mkdir -p ~/bin && ln -sf "$(python3 -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')" ~/bin/ffmpeg && echo "$HOME/bin" >> "$GITHUB_PATH"
           ~/bin/ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx264
       - name: Story files
